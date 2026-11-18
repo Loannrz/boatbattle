@@ -7,12 +7,17 @@
  *   faux, une déclaration juste permet de rejouer.
  * - Sorts qui changent l'ordre (tous publics, visibles de tous) :
  *   · Gel (freeze) : ne prend pas le tour du lanceur ; la cible saute son prochain tour.
+ *   · Tir de face (front) : ne prend pas le tour non plus ; le lanceur tire juste après.
  *   · Saut (skip) : le joueur suivant saute son tour.
  *   · Double saut (doubleskip) : les deux joueurs suivants sautent leur tour.
  *   · Inversion (reverse) : le sens de rotation s'inverse.
  *   · Relais (relay) : le joueur désigné (`who`) joue juste après le lanceur ; la rotation
  *     reprend ensuite à partir de lui.
  *   · Diversion (divert) : le joueur suivant doit viser le joueur désigné (voir forcedTargetAt).
+ * - Tour passé (action `pass`, chrono écoulé) : un tour ordinaire pour la rotation, sans aucun effet
+ *   sur une grille. Il avance donc la main exactement comme un tir : Gel, Saut, Double saut, Relais et
+ *   Inversion en attente s'appliquent à la suite. Une obligation de Diversion qui pesait sur le joueur
+ *   qui passe est consommée (le joueur suivant, lui, n'est pas concerné : voir forcedTargetAt).
  */
 
 import { RULES, type Rules } from '../config/rules';
@@ -28,6 +33,9 @@ export interface TurnLike {
   action: { kind: string; spell?: string; who?: number };
   result: { kind: string; ok?: boolean; spell?: string; eliminated?: boolean };
 }
+
+/** Sort qui ne prend pas le tour de son lanceur (Gel, Tir de face) : il rejoue juste après. */
+export const keepsTurn = (e: Pick<TurnLike, 'result'>): boolean => e.result.kind === 'spell' && (e.result.spell === 'freeze' || e.result.spell === 'front');
 
 export interface OrderState {
   /** Joueur qui doit jouer maintenant. */
@@ -118,6 +126,8 @@ export function orderAt(first: PlayerIndex, log: readonly TurnLike[], n: number,
         case 'freeze':
           if (e.target !== e.by) frozen.add(e.target);
           continue; // ne prend pas le tour
+        case 'front':
+          continue; // Tir de face : ne prend pas le tour (le lanceur tire juste après)
         case 'skip':
           skips += 1;
           break;
@@ -132,6 +142,7 @@ export function orderAt(first: PlayerIndex, log: readonly TurnLike[], n: number,
           break;
       }
     }
+    // Un tour passé (r.kind === 'pass') n'est jamais « gardé » : la main passe toujours.
     const keep = !rules.correctClaimPassesTurn && r.kind === 'claim' && r.ok === true;
     if (!keep) cur = advance(cur);
   }
@@ -152,7 +163,7 @@ export function forcedTargetAt(first: PlayerIndex, log: readonly TurnLike[], n: 
   if (n === 0 || n > log.length) return null;
   const attacker = attackerAt(first, log, n, rules, players);
   let k = n - 1;
-  while (k >= 0 && log[k].by === attacker && log[k].result.kind === 'spell' && log[k].result.spell === 'freeze') k--;
+  while (k >= 0 && log[k].by === attacker && keepsTurn(log[k])) k--;
   if (k < 0) return null;
   const prev = log[k];
   if (prev.by === attacker || prev.result.kind !== 'spell' || prev.result.spell !== 'divert' || typeof prev.action.who !== 'number') return null;

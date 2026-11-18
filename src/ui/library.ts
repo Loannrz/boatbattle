@@ -4,7 +4,8 @@
  */
 
 import { BUILTIN_SETS, BUILTIN_SHAPES, COLOR_IDS, DEFAULT_SET } from '../config/pieces';
-import { DEFAULT_SPELL_CONFIG, catalogFits, cloneSpellConfig, pieceSetErrors, sanitizeSpellConfig, shapeError, type PieceSet, type ShapeDef, type SpellConfig } from '../engine';
+import { DEFAULT_SPELL_CONFIG, SPELL_IDS, catalogFits, cloneSpellConfig, pieceSetErrors, sanitizeSpellConfig, shapeError, withNewSpells, type PieceSet, type ShapeDef, type SpellConfig } from '../engine';
+import { DEFAULT_MODE, isModeId, type GameModeId } from '../engine/modes';
 import { store } from './storage';
 
 const KEY_SHAPES = 'bb.shapes';
@@ -120,8 +121,9 @@ const KEY_SPELLS = 'bb.spellCfg';
 export function spellConfig(): SpellConfig {
   try {
     const raw = store.getItem(KEY_SPELLS);
-    const cfg = raw ? sanitizeSpellConfig(JSON.parse(raw)) : null;
-    if (cfg) return cfg;
+    const parsed = raw ? (JSON.parse(raw) as { known?: unknown } | null) : null;
+    const cfg = parsed ? sanitizeSpellConfig(parsed) : null;
+    if (cfg) return withNewSpells(cfg, parsed?.known); // un sort nouveau est activé d'office, pas ceux que tu avais désactivés
   } catch {
     /* réglages abîmés : valeurs par défaut */
   }
@@ -129,5 +131,24 @@ export function spellConfig(): SpellConfig {
 }
 
 export function saveSpellConfig(cfg: SpellConfig): void {
-  store.setItem(KEY_SPELLS, JSON.stringify(cfg));
+  store.setItem(KEY_SPELLS, JSON.stringify({ ...cfg, known: [...SPELL_IDS] })); // `known` : sorts connus à l'enregistrement
+}
+
+// ---------- mode de jeu ----------
+
+const KEY_MODE = 'bb.gameMode';
+
+/** Mode de jeu choisi pour les nouvelles parties (Standard par défaut). En multijoueur, seul celui de l'hôte compte. */
+export function gameModeSetting(): GameModeId {
+  try {
+    const raw = store.getItem(KEY_MODE);
+    if (isModeId(raw)) return raw;
+  } catch {
+    /* réglage abîmé : Standard */
+  }
+  return DEFAULT_MODE;
+}
+
+export function saveGameMode(id: GameModeId): void {
+  store.setItem(KEY_MODE, id);
 }

@@ -1,7 +1,7 @@
 /** Textes français des sorts (historique, notifications). */
 
 import { COLORS } from '../config/pieces';
-import { COL_LABELS, cellLabel, edgeLabel, spellDef, type Catalog, type PlayerIndex } from '../engine';
+import { COL_LABELS, cellLabel, edgeLabel, spellDef, type Catalog, type Edge, type PlayerIndex } from '../engine';
 import type { TurnEntry } from '../game/session';
 
 export function spellName(id: string): string {
@@ -12,7 +12,27 @@ export function spellName(id: string): string {
 
 const colorName = (c: string) => (COLORS[c]?.name ?? c).toLowerCase();
 const colorList = (cs: string[] | undefined) => (cs && cs.length ? cs.map(colorName).join(', ') : 'aucune couleur');
+/** « fantôme traversé » : seulement le nombre de fantômes, jamais leur couleur. */
+export function ghostNote(n: number | undefined): string {
+  return !n ? '' : n === 1 ? 'fantôme traversé' : `${n} fantômes traversés`;
+}
+
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
+
+/**
+ * Résultat d'un Tir de face, sans sortie ni type de pièce : « rouge à 3 cases » ou « rien touché »
+ * (avec « fantôme traversé » si besoin). `front` = null : rien touché.
+ */
+export function frontResultText(front: { color: string; dist: number } | null, ghosts?: number): string {
+  const ghost = ghostNote(ghosts);
+  const main = front ? `${colorName(front.color)} à ${plural(front.dist, 'case', 'cases')}` : 'rien touché';
+  return ghost ? `${main}, ${ghost}` : main;
+}
+
+/** « Tir de face en E bas : rouge à 3 cases ». */
+export function frontShotText(edge: Edge, front: { color: string; dist: number } | null, ghosts?: number): string {
+  return `Tir de face en ${edgeLabel(edge)} : ${frontResultText(front, ghosts)}`;
+}
 
 /**
  * Description courte d'un tour « sort ». `selfSpell` = sort secret lancé par moi (connu de
@@ -26,6 +46,7 @@ export function describeSpell(e: TurnEntry, catalog: Catalog | null, selfSpell?:
   const who = (i: PlayerIndex | undefined) => (i === undefined ? '?' : nameOf ? nameOf(i) : `Joueur ${i + 1}`);
   switch (r.spell) {
     case 'self':
+      if (a.opt === 'pass') return 'Passe son tour (plus de munitions)';
       return selfSpell ? `Sort secret : ${spellName(selfSpell)}` : 'Lance un sort secret';
     case 'hidden':
       return `Sort privé sur ${who(e.target)} (détail connu du lanceur et de la cible)`;
@@ -50,7 +71,7 @@ export function describeSpell(e: TurnEntry, catalog: Catalog | null, selfSpell?:
     case 'double':
     case 'salve':
     case 'rafale': {
-      const shots = (r.shots ?? []).map((s, i) => `${edgeLabel(a.edges?.[i] ?? s.exit)} → ${edgeLabel(s.exit)} (${s.colors.length ? s.colors.map(colorName).join(', ') : 'rien'})`);
+      const shots = (r.shots ?? []).map((s, i) => `${edgeLabel(a.edges?.[i] ?? s.exit)} → ${edgeLabel(s.exit)} (${[s.colors.length ? s.colors.map(colorName).join(', ') : s.ghosts ? '' : 'rien', ghostNote(s.ghosts)].filter(Boolean).join(', ')})`);
       return `${spellName(r.spell)} : ${shots.join(' · ')}`;
     }
     case 'loupe': {
@@ -75,7 +96,7 @@ export function describeSpell(e: TurnEntry, catalog: Catalog | null, selfSpell?:
       return `Renfort : une pièce de plus (${shape} ${colorName(r.piece.color)})`;
     }
     case 'shuffle':
-      return 'Tempête : la grille est mélangée, les carnets le concernant sont remis à zéro';
+      return a.count ? `Tempête : ${plural(a.count, 'pièce déplacée', 'pièces déplacées')} en secret` : 'Tempête : des pièces ont été déplacées en secret';
     case 'revive': {
       const shape = catalog?.shapes[a.shape ?? '']?.name ?? a.shape ?? 'pièce';
       return `Résurrection : ${shape} ${a.color ? colorName(a.color) : ''} (coulée en ${(a.cells ?? []).map(cellLabel).join(', ')}) revient en jeu à un emplacement secret`;
@@ -86,6 +107,8 @@ export function describeSpell(e: TurnEntry, catalog: Catalog | null, selfSpell?:
       return 'Silence : pas de sort au prochain tour';
     case 'freeze':
       return `Gel : rejoue tout de suite, ${who(e.target)} saute son prochain tour`;
+    case 'front':
+      return 'Tir de face armé : il tire juste après, le tir s’arrêtera sur la première pièce';
     case 'skip':
       return 'Saut : le joueur suivant saute son tour';
     case 'doubleskip':

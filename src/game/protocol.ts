@@ -22,19 +22,26 @@ import { LIMITS, hasOwn, hashString, pieceSetErrors, type PieceSet } from '../en
 import { DIAGS, HALVES, SPELL_IDS, sanitizeSpellConfig, spellDef, type SpellConfig } from '../engine/spells';
 import type { Claim } from '../engine/claim';
 import { MAX_PLAYERS, type PlayerIndex } from '../engine/turns';
+import { TURN_LIMITS, sanitizeTurnLimit } from './turnClock';
+import { MODES, MODE_PARAMS, parseMode, type GameModeId } from '../engine/modes';
+import { isEmoteId } from './emotes';
 
 export type { PlayerIndex };
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
+
+/** Tempête : nombre maximum de pièces déplacées (dans l'empreinte : changer la valeur change les règles). */
+export const SHUFFLE_MAX = 3;
 
 /**
- * Empreinte de version : protocole + règles + palette + version du moteur.
+ * Empreinte de version : protocole + règles + palette + version du moteur + ids de sorts + modes et leurs
+ * paramètres + durées de chrono + SHUFFLE_MAX.
  * Deux téléphones dont l'empreinte diffère ne peuvent pas jouer ensemble.
  * (Le jeu de pièces a sa propre empreinte, comparée lors de l'acceptation.)
  */
-export const ENGINE_VERSION = 4;
+export const ENGINE_VERSION = 5;
 export function appFingerprint(): string {
-  return hashString(JSON.stringify({ p: PROTOCOL_VERSION, e: ENGINE_VERSION, rules: RULES, colors: COLORS, players: MAX_PLAYERS, spells: SPELL_IDS }));
+  return hashString(JSON.stringify({ p: PROTOCOL_VERSION, e: ENGINE_VERSION, rules: RULES, colors: COLORS, players: MAX_PLAYERS, spells: SPELL_IDS, modes: MODES.map((m) => m.id), modeParams: MODE_PARAMS, turnLimits: TURN_LIMITS, shuffleMax: SHUFFLE_MAX }));
 }
 
 /**
@@ -56,6 +63,8 @@ export interface SpellAction {
   opt?: string;
   /** Relais, Diversion : joueur désigné. */
   who?: PlayerIndex;
+  /** Tempête : nombre de pièces déplacées (les autres ne savent pas lesquelles). */
+  count?: number;
 }
 
 export interface SpellResult {
@@ -70,7 +79,7 @@ export interface SpellResult {
   cells?: { r: number; c: number; color: string | null }[];
   /** Histogramme : cases occupées par ligne (ou colonne). */
   counts?: number[];
-  shots?: { exit: Edge; colors: string[] }[];
+  shots?: { exit: Edge; colors: string[]; ghosts?: number }[];
   /** Renfort : pièce ajoutée (null = refusée, sans effet). */
   piece?: { id: string; shape: string; color: string } | null;
   /** Vol de sort, Sabotage : sort pris ou détruit (null = réserve vide). */
@@ -81,11 +90,26 @@ export interface SpellResult {
 export type Activity = 'shoot' | 'aim' | 'notes' | 'spells' | 'spell-pick' | 'board';
 export const ACTIVITIES: readonly string[] = ['shoot', 'aim', 'notes', 'spells', 'spell-pick', 'board'];
 
-export type Action = { kind: 'shot'; edge: Edge } | { kind: 'claim'; claim: Claim } | SpellAction;
+/**
+ * `pass` : tour passé parce que le chrono du joueur actif est arrivé à zéro (réglage de
+ * l'hôte). Aucune action sur une grille : cible = auteur, calculé et envoyé par l'auteur seul.
+ */
+export type Action =
+  /** `front: true` : Tir de face (sort `front` lancé juste avant par le même joueur, voir frontArmedAt). */
+  | { kind: 'shot'; edge: Edge; front?: true }
+  | { kind: 'claim'; claim: Claim } | SpellAction | { kind: 'pass' };
 
 export type Result =
-  | { kind: 'shot'; exit: Edge; colors: string[] }
-  | { kind: 'claim'; ok: boolean; eliminated?: boolean }
+  /**
+   * `front` (seulement pour un Tir de face) : première pièce rencontrée, par sa couleur et sa distance en
+   * cases depuis le bord d'entrée (1 = première case), ou null = rien touché. Alors `colors` est vide ;
+   * `exit` n'est pas annoncé quand une pièce est touchée (il vaut le bord d'entrée) et vaut le bord
+   * opposé quand rien n'est touché.
+   */
+  | { kind: 'shot'; exit: Edge; colors: string[]; ghosts?: number; front?: { color: string; dist: number } | null }
+  /** `shield` : pièce blindée touchée pour la première fois (juste, mais pas coulée). */
+  | { kind: 'claim'; ok: boolean; eliminated?: boolean; shield?: boolean }
+  | { kind: 'pass' }
   | SpellResult;
 
 /** Partie publique d'un tour (ce que les joueurs concernés connaissent). */
@@ -126,6 +150,10 @@ export interface SyncMessage {
   ask?: boolean;
   /** Réglages des sorts de la partie (envoyés par l'hôte). */
   cfg?: SpellConfig | null;
+  /** Mode de jeu de la partie (envoyé par l'hôte ; absent = Standard). */
+  mode?: GameModeId;
+  /** Chrono par tour en secondes, 0 = désactivé (envoyé par l'hôte, avec les réglages des sorts). */
+  limit?: number;
   /** Hôte : noms des joueurs (l'indice est la place dans la partie). */
   players?: string[] | null;
   /** Hôte : la partie a été lancée (le salon est fermé). */
@@ -139,13 +167,17 @@ export type Message =
   | { t: 'start'; firstPlayer: PlayerIndex }
   | { t: 'action'; n: number; target: PlayerIndex; action: Action }
   | { t: 'turn'; turn: PublicTurn }
-  | { t: 'newgame'; gameId: string; set: PieceSet | null; cfg?: SpellConfig | null; lobby?: boolean }
+  | { t: 'newgame'; gameId: string; set: PieceSet | null; cfg?: SpellConfig | null; mode?: GameModeId; limit?: number; lobby?: boolean }
   | { t: 'set-accept'; hash: string }
   | { t: 'set-refuse'; hash: string }
   /** Hôte : liste des joueurs du salon (noms) et état du lancement. */
   | { t: 'roster'; players: string[]; launched: boolean }
   /** Hôte : qui est connecté en ce moment. */
   | { t: 'presence'; online: boolean[] }
+  /** Joueur actif : son chrono est en pause (coup envoyé en attente du résultat) ou repart. Affichage seulement. */
+  | { t: 'pause'; n: number; on: boolean }
+  /** Réaction émoji (éphémère, hors journal) : index dans EMOTES, jamais du texte. Relayée par l'hôte. */
+  | { t: 'emote'; id: number }
   /** Hôte, dans le salon : nouvelle place d'un invité. */
   | { t: 'assign'; you: PlayerIndex };
 
@@ -181,7 +213,7 @@ export function isValidSpellAction(a: Record<string, unknown>): boolean {
   if (!def || def.target === 'self') return false;
   switch (def.param) {
     case 'none':
-      return true;
+      return a.spell !== 'shuffle' || a.count === undefined || isInt(a.count, 1, SHUFFLE_MAX);
     case 'cell':
       return isInt(a.r, 0, GRID_SIZE - 1) && isInt(a.c, 0, GRID_SIZE - 1);
     case 'line':
@@ -212,11 +244,15 @@ export function isValidSpellAction(a: Record<string, unknown>): boolean {
 
 export function isValidAction(a: unknown): a is Action {
   if (!isObj(a)) return false;
-  if (a.kind === 'shot') return isValidEdge(a.edge);
+  if (a.kind === 'shot') return isValidEdge(a.edge) && (a.front === undefined || a.front === true);
   if (a.kind === 'claim') return isValidClaim(a.claim);
   if (a.kind === 'spell') return isValidSpellAction(a);
+  if (a.kind === 'pass') return true;
   return false;
 }
+
+/** Nombre de fantômes traversés par un tir (absent = aucun). */
+const isGhostCount = (x: unknown) => x === undefined || isInt(x, 0, LIMITS.maxPieces);
 
 const isSpellId = (x: unknown): x is string => typeof x === 'string' && (x === 'self' || x === 'hidden' || SPELL_IDS.includes(x));
 
@@ -234,7 +270,7 @@ function isValidSpellResult(r: Record<string, unknown>): boolean {
   }
   if (r.shots !== undefined) {
     if (!Array.isArray(r.shots) || r.shots.length > 5) return false;
-    for (const s of r.shots) if (!(isObj(s) && isValidEdge(s.exit) && Array.isArray(s.colors) && s.colors.length <= 100 && s.colors.every(isColor))) return false;
+    for (const s of r.shots) if (!(isObj(s) && isValidEdge(s.exit) && Array.isArray(s.colors) && s.colors.length <= 100 && s.colors.every(isColor) && isGhostCount(s.ghosts))) return false;
   }
   if (r.piece !== undefined && r.piece !== null) {
     const p = r.piece;
@@ -246,9 +282,19 @@ function isValidSpellResult(r: Record<string, unknown>): boolean {
 
 export function isValidResult(r: unknown): r is Result {
   if (!isObj(r)) return false;
-  if (r.kind === 'shot') return isValidEdge(r.exit) && Array.isArray(r.colors) && r.colors.length <= 100 && r.colors.every(isColor);
-  if (r.kind === 'claim') return typeof r.ok === 'boolean' && (r.eliminated === undefined || typeof r.eliminated === 'boolean');
+  if (r.kind === 'shot') {
+    if (!(isValidEdge(r.exit) && Array.isArray(r.colors) && r.colors.length <= 100 && r.colors.every(isColor) && isGhostCount(r.ghosts))) return false;
+    if (r.front === undefined) return true;
+    if (r.colors.length > 0) return false; // un Tir de face n'annonce jamais la liste des couleurs touchées
+    return r.front === null || (isObj(r.front) && isColor(r.front.color) && isInt(r.front.dist, 1, GRID_SIZE));
+  }
+  if (r.kind === 'claim') {
+    if (typeof r.ok !== 'boolean' || (r.eliminated !== undefined && typeof r.eliminated !== 'boolean') || (r.shield !== undefined && typeof r.shield !== 'boolean')) return false;
+    if (r.shield === true && (r.ok !== true || r.eliminated === true)) return false; // un bouclier touché est juste, mais ne coule (n'élimine) rien
+    return true;
+  }
   if (r.kind === 'spell') return isValidSpellResult(r);
+  if (r.kind === 'pass') return true;
   return false;
 }
 
@@ -263,10 +309,11 @@ export function isValidTurn(e: unknown): e is PublicTurn {
   const r = e.result as Result;
   if (a.kind !== r.kind) return false;
   if (a.kind === 'spell' && r.kind === 'spell' && a.spell !== r.spell) return false;
+  if (a.kind === 'shot' && r.kind === 'shot' && (a.front === true) !== (r.front !== undefined)) return false; // résultat de face seulement pour un tir de face
   return true;
 }
 
-const isPending = (p: unknown): p is PendingAction => isObj(p) && isInt(p.n, 0, MAX_TURNS) && isPlayer(p.target) && isValidAction(p.action);
+const isPending = (p: unknown): p is PendingAction => isObj(p) && isInt(p.n, 0, MAX_TURNS) && isPlayer(p.target) && isValidAction(p.action) && p.action.kind !== 'pass';
 
 /** Vérifie la forme d'un message reçu. Retourne null s'il est invalide. */
 export function parseMessage(raw: unknown): Message | null {
@@ -291,12 +338,14 @@ export function parseMessage(raw: unknown): Message | null {
       if (!isShortText(m.gameId, 64)) return null;
       if (m.set !== null && m.set !== undefined && !isValidPieceSet(m.set)) return null;
       if (m.cfg !== undefined && m.cfg !== null && !sanitizeSpellConfig(m.cfg)) return null;
-      return { t: 'newgame', gameId: m.gameId, set: (m.set as PieceSet) ?? null, cfg: sanitizeSpellConfig(m.cfg), lobby: m.lobby === true };
+      if (m.limit !== undefined && !TURN_LIMITS.includes(m.limit as number)) return null;
+      if (parseMode(m.mode) === null) return null; // mode de jeu inconnu : refus
+      return { t: 'newgame', gameId: m.gameId, set: (m.set as PieceSet) ?? null, cfg: sanitizeSpellConfig(m.cfg), mode: parseMode(m.mode) ?? undefined, limit: sanitizeTurnLimit(m.limit), lobby: m.lobby === true };
     case 'set-accept':
     case 'set-refuse':
       return isHash(m.hash) ? { t: m.t, hash: m.hash } : null;
     case 'action':
-      return isInt(m.n, 0, MAX_TURNS) && isPlayer(m.target) && isValidAction(m.action) ? { t: 'action', n: m.n, target: m.target, action: m.action } : null;
+      return isInt(m.n, 0, MAX_TURNS) && isPlayer(m.target) && isValidAction(m.action) && m.action.kind !== 'pass' ? { t: 'action', n: m.n, target: m.target, action: m.action } : null;
     case 'turn':
       return isValidTurn(m.turn) ? { t: 'turn', turn: m.turn } : null;
     case 'roster':
@@ -305,6 +354,10 @@ export function parseMessage(raw: unknown): Message | null {
     case 'presence':
       if (!Array.isArray(m.online) || m.online.length > MAX_PLAYERS || !m.online.every((x) => typeof x === 'boolean')) return null;
       return { t: 'presence', online: m.online as boolean[] };
+    case 'pause':
+      return isInt(m.n, 0, MAX_TURNS) && typeof m.on === 'boolean' ? { t: 'pause', n: m.n, on: m.on } : null;
+    case 'emote':
+      return isEmoteId(m.id) ? { t: 'emote', id: m.id } : null;
     case 'assign':
       return isPlayer(m.you) ? { t: 'assign', you: m.you } : null;
     case 'sync': {
@@ -319,6 +372,8 @@ export function parseMessage(raw: unknown): Message | null {
       if (m.cfg !== undefined && m.cfg !== null && !sanitizeSpellConfig(m.cfg)) return null;
       if (m.players !== undefined && m.players !== null && !(Array.isArray(m.players) && m.players.length >= 1 && m.players.length <= MAX_PLAYERS)) return null;
       if (m.launched !== undefined && typeof m.launched !== 'boolean') return null;
+      if (m.limit !== undefined && !TURN_LIMITS.includes(m.limit as number)) return null;
+      if (parseMode(m.mode) === null) return null; // mode de jeu inconnu : refus
       return {
         t: 'sync',
         v: m.v,
@@ -335,8 +390,10 @@ export function parseMessage(raw: unknown): Message | null {
         setHash: m.setHash as string | null,
         ask: m.ask === true,
         cfg: sanitizeSpellConfig(m.cfg),
+        mode: parseMode(m.mode) ?? undefined,
         players: Array.isArray(m.players) ? m.players.map(cleanName) : null,
         launched: m.launched === true,
+        limit: m.limit === undefined ? undefined : (m.limit as number),
       };
     }
     default:

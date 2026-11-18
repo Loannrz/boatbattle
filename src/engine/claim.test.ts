@@ -88,4 +88,17 @@ describe('ordre des tours', () => {
     const log = [{ by: 0 as const, target: 1 as const, ...good }, { by: 0 as const, target: 1 as const, ...bad }, { by: 1 as const, target: 0 as const, ...shot }];
     expect([0, 1, 2, 3].map((n) => attackerAt(0, log, n, rules))).toEqual([0, 0, 1, 0]);
   });
+
+  it('une pièce à flot posée sur les cases d’une pièce coulée se déclare normalement', () => {
+    // Y (barre bleue) occupe F1, F2, F3 ; X (L mauve) est coulée sur ses anciennes cases, que Y recouvre ensuite.
+    const dead: Placement = { pieceId: 'L3.mauve.1', r: 0, c: 5, rot: 0 };
+    const y: Placement = { pieceId: 'barre3.bleu.1', r: 0, c: 5, rot: 1 };
+    const both = [dead, y];
+    const sunk = new Set(['L3.mauve.1']);
+    const claimY = { color: 'bleu', shape: 'barre3', cells: placementParts(y, classic) };
+    expect(checkClaim(both, sunk, claimY, classic)).toEqual({ ok: true, pieceId: 'barre3.bleu.1' });
+    // fausse au même endroit : mauvaise couleur, ou mauvaise forme
+    expect(checkClaim(both, sunk, { ...claimY, color: 'vert' }, classic).ok).toBe(false);
+    expect(checkClaim(both, sunk, { color: 'mauve', shape: 'L3', cells: placementParts(dead, classic) }, classic).ok).toBe(false); // déjà coulée
+  });
 });

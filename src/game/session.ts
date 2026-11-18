@@ -18,10 +18,11 @@
 
 import { RULES } from '../config/rules';
 import { SPELL_IDS, spellsFor } from '../engine/spells';
-import { isValidSpellAction } from './protocol';
+import { isValidSpellAction, SHUFFLE_MAX } from './protocol';
 import {
   MAX_PLAYERS,
   alivePlayersAt,
+  keepsTurn,
   attackerAt,
   orderAt,
   buildGrid,
@@ -42,15 +43,29 @@ import {
   halfCells,
   lineCells,
   occupiedCells,
+  placementCells,
   placementParts,
   randomSpot,
   setHash,
   spellDef,
   traceLaser,
-  tryRandomPlacement,
+  traceFront,
+  frontArmedAt,
   validatePlacement,
   zoneCells,
   cellColor,
+  ammoLeft,
+  fogLevel,
+  isPass,
+  laserCostOfSpell,
+  lasersIn,
+  outcomeOf,
+  rankingOf,
+  parseMode,
+  MODE_PARAMS,
+  DEFAULT_MODE,
+  type GameModeId,
+  type FogLevel,
   type Catalog,
   type DiagName,
   type HalfName,
@@ -78,6 +93,8 @@ import {
   type SyncMessage,
 } from './protocol';
 import type { Recipient, Transport } from './transport';
+import { EMOTE_RECV_MS, EMOTE_SEND_MS, EmoteLimiter, isEmoteId } from './emotes';
+import { clockLeft, isClockState, sanitizeTurnLimit, type ClockState } from './turnClock';
 
 export type Mode = 'online' | 'local' | 'bot';
 
@@ -102,7 +119,20 @@ export interface TurnEntry extends PublicTurn {
     /** Tirs multiples (Double tir, Salve, Rafale) : un trajet par tir. */
     paths?: { x: number; y: number }[][];
     sunkId?: string;
+    /** Pièce blindée dont le bouclier vient d'être brisé (déclaration juste, pièce pas coulée). */
+    shieldId?: string;
   };
+}
+
+/** Une pièce ajoutée par Renfort est une copie : elle est blindée si la ligne du jeu qu'elle copie l'est. */
+function armoredCopy(def: PieceDef, set: PieceSet): PieceDef {
+  return set.entries.some((e) => e.armored === true && e.shape === def.shape && e.color === def.color) ? { ...def, armored: true } : def;
+}
+
+/** Bouclier brisé d'une pièce blindée adverse : où elle a été déclarée, et si elle a pu bouger depuis. */
+export interface ShieldInfo {
+  claim: Claim;
+  stale: boolean;
 }
 
 /** Un joueur de la partie (l'indice dans `players` est sa place). */
@@ -147,12 +177,20 @@ export interface PlayerState {
   notes: Record<string, Notes>;
   /** Réglages des sorts de la partie (décidés par l'hôte). */
   spellCfg: SpellConfig;
+  /** Mode de jeu (décidé par l'hôte) ; une ancienne sauvegarde sans mode = Standard. */
+  gameMode: GameModeId;
+  /** Chrono par tour en secondes (0 = désactivé), décidé par l'hôte comme les réglages des sorts. */
+  turnLimit?: number;
+  /** Chrono du tour en cours (voir turnClock.ts). Gardé à la sauvegarde pour survivre à une reconnexion. */
+  clock?: ClockState | null;
   /** Ma réserve de sorts (privée). */
   spells: string[];
   /** Un sort Silence m'empêche de lancer un sort jusqu'à ma prochaine action. */
   silenced: boolean;
   /** Effets en attente sur le prochain tir reçu. */
-  fx: { fog: boolean; decoy: boolean; mirage?: boolean; camouflage?: boolean };
+  fx: { fog: boolean; decoy: boolean; camouflage?: boolean };
+  /** Mode test (bac à sable local) : jamais sauvegardé ni enregistré ; le robot peut passer son tour. */
+  sandbox?: boolean;
   /** Mes pièces ressuscitées (n = numéro du tour où j'ai lancé le sort). */
   revives: { n: number; id: string }[];
   /** Quel sort j'ai lancé au tour n quand il était secret. */
@@ -166,6 +204,8 @@ export type SessionEvent =
   | { type: 'outcome'; entry: TurnEntry }
   /** Tour entre deux autres joueurs (ou sort d'un autre joueur sur lui-même). */
   | { type: 'turn'; entry: TurnEntry }
+  /** Un joueur a pris trop de temps : son tour est passé (toi compris). */
+  | { type: 'timeout'; entry: TurnEntry }
   | { type: 'started'; firstPlayer: PlayerIndex }
   | { type: 'newgame' }
   | { type: 'spell-gained'; spell: string }
@@ -173,6 +213,8 @@ export type SessionEvent =
   | { type: 'set-refused'; by: PlayerIndex }
   | { type: 'set-accepted' }
   | { type: 'roster' }
+  /** Réaction émoji reçue (ou envoyée par moi, pour confirmation) : éphémère, hors journal. */
+  | { type: 'emote'; from: PlayerIndex; id: number }
   | { type: 'eliminated'; player: PlayerIndex }
   | { type: 'error'; message: string };
 
@@ -205,7 +247,7 @@ function newToken(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function freshState(mode: Mode, me: PlayerIndex, myName: string, gameId: string, pieceSet: PieceSet | null, spellCfg: SpellConfig = DEFAULT_SPELL_CONFIG, players?: string[]): PlayerState {
+export function freshState(mode: Mode, me: PlayerIndex, myName: string, gameId: string, pieceSet: PieceSet | null, spellCfg: SpellConfig = DEFAULT_SPELL_CONFIG, players?: string[], turnLimit = 0, gameMode: GameModeId = DEFAULT_MODE): PlayerState {
   const names = players ?? (me === 0 ? [myName] : Array.from({ length: me + 1 }, (_, i) => (i === me ? myName : '')));
   return {
     v: 3,
@@ -225,7 +267,11 @@ export function freshState(mode: Mode, me: PlayerIndex, myName: string, gameId: 
     log: [],
     pending: null,
     notes: {},
-    spellCfg: cloneSpellConfig(spellCfg),
+    // Pluie de sorts : les sorts sont activés d'office (sinon il n'y aurait rien à recevoir).
+    spellCfg: gameMode === 'rain' ? { ...cloneSpellConfig(spellCfg), enabled: true } : cloneSpellConfig(spellCfg),
+    gameMode,
+    turnLimit: sanitizeTurnLimit(turnLimit),
+    clock: null,
     spells: [],
     silenced: false,
     fx: { fog: false, decoy: false },
@@ -244,8 +290,15 @@ export function minAliveFor(id: string): number {
   return id === 'doubleskip' || id === 'reverse' || id === 'relay' || id === 'divert' ? 3 : 2;
 }
 
-/** Un sort que le lanceur résout lui-même (secret, sa grille, ordre des tours). */
+/** Résultat public d'un tir : bord de sortie, couleurs touchées et, s'il y en a, nombre de fantômes traversés. */
+function shotResult(shot: { exit: Edge; colors: string[]; ghosts?: number; front?: { color: string; dist: number } | null }): Result {
+  const out: Extract<Result, { kind: 'shot' }> = shot.ghosts ? { kind: 'shot', exit: shot.exit, colors: shot.colors, ghosts: shot.ghosts } : { kind: 'shot', exit: shot.exit, colors: shot.colors };
+  if (shot.front !== undefined) out.front = shot.front; // Tir de face : null = rien touché
+  return out;
+}
+
 function isOwnAction(a: Action): boolean {
+  if (a.kind === 'pass') return true; // tour passé : ne vise aucune grille
   if (a.kind !== 'spell') return false;
   if (a.spell === 'self') return true;
   const d = spellDef(a.spell);
@@ -261,10 +314,20 @@ export class PlayerSession {
   /** Ce que fait chaque joueur (éphémère, non sauvegardé). */
   activities: Partial<Record<PlayerIndex, Activity>> = {};
   private myActivity: Activity | null = null;
+  private emoteSendLimit = new EmoteLimiter(EMOTE_SEND_MS);
+  private emoteRecvLimit = new EmoteLimiter(EMOTE_RECV_MS);
   /** Invité : présence des autres joueurs, annoncée par l'hôte (éphémère). */
   private presence: boolean[] = [];
   /** Longueur du journal de chaque joueur d'après son dernier 'sync' (éphémère) : on n'envoie que la suite. */
   private peerLen: Partial<Record<PlayerIndex, number>> = {};
+  /** Chrono : minuteur d'expiration (mon tour seulement). */
+  private clockTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Chrono suspendu de l'extérieur (mode un seul téléphone : écran de passage affiché). */
+  private clockHold = false;
+  /** Tour dont le joueur actif a annoncé que son chrono est en pause (éphémère). */
+  private remotePause: number | null = null;
+  /** Tour pour lequel j'ai annoncé ma propre pause (éphémère). */
+  private pauseSentN: number | null = null;
 
   constructor(
     state: PlayerState,
@@ -285,7 +348,15 @@ export class PlayerSession {
       st.notes ??= {};
       st.spells ??= [];
       st.fx ??= { fog: false, decoy: false };
+      delete (st.fx as { mirage?: boolean }).mirage;
+      st.spells = st.spells.filter((id) => id !== 'mirage');
       st.revives ??= [];
+      st.turnLimit = sanitizeTurnLimit(st.turnLimit);
+      const savedMode = parseMode(st.gameMode); // absent (ancienne sauvegarde) = Standard
+      if (savedMode === null) return null;
+      st.gameMode = savedMode;
+      // Un seul téléphone (deux joueurs ou robot) : le chrono repart à la reprise, après l'écran de passage.
+      st.clock = st.mode === 'online' && isClockState(st.clock) ? st.clock : null;
       st.selfLog ??= {};
       return new PlayerSession(st, store, key);
     } catch {
@@ -306,11 +377,13 @@ export class PlayerSession {
   }
 
   private changed(): void {
+    this.syncClock();
     this.persist();
     for (const fn of this.changeListeners) fn();
   }
 
   private refresh(): void {
+    this.syncClock();
     for (const fn of this.changeListeners) fn(); // rien à sauvegarder
   }
 
@@ -326,6 +399,127 @@ export class PlayerSession {
         /* stockage plein ou indisponible : on continue en mémoire */
       }
     }
+  }
+
+  // ---------- chrono de tour ----------
+
+  /** Le chrono s'applique-t-il à ce joueur ? Jamais au robot. */
+  clockAppliesTo(p: PlayerIndex): boolean {
+    const s = this.state;
+    return (s.turnLimit ?? 0) > 0 && !(s.mode === 'bot' && p === 1);
+  }
+
+  /**
+   * Suspend le chrono de l'extérieur (mode un seul téléphone : écran de passage affiché ou joueur
+   * qui n'a pas le téléphone en main). Au relâchement, le tour repart de la durée complète.
+   */
+  setClockHold(hold: boolean): void {
+    if (hold === this.clockHold) return;
+    this.clockHold = hold;
+    const c = this.state.clock;
+    if (!hold && c) this.state.clock = { n: c.n, left: (this.state.turnLimit ?? 0) * 1000, since: null };
+    this.syncClock();
+  }
+
+  /** Chrono du tour en cours (null = aucun) : joueur actif, temps restant en ms, en pause ou non. */
+  get clockInfo(): { player: PlayerIndex; ms: number; paused: boolean } | null {
+    const s = this.state;
+    const c = s.clock;
+    if (!c || (s.turnLimit ?? 0) <= 0 || this.phase !== 'playing') return null;
+    const cur = this.attackerOf(s.log.length);
+    if (cur === null || c.n !== s.log.length || !this.clockAppliesTo(cur)) return null;
+    return { player: cur, ms: clockLeft(c, Date.now()), paused: c.since === null };
+  }
+
+  /**
+   * Reprise d'une partie sauvegardée (appelée une fois la partie ouverte à l'écran) : arme le minuteur
+   * d'expiration même sans connexion, pour qu'un tour dont le temps s'est écoulé app fermée passe tout de suite.
+   */
+  resumeClock(): void {
+    this.syncClock();
+  }
+
+  private stopClockTimer(): void {
+    if (this.clockTimer !== null) clearTimeout(this.clockTimer);
+    this.clockTimer = null;
+  }
+
+  /**
+   * Met le chrono d'accord avec l'état de la partie : un nouveau tour repart de la durée complète
+   * (y compris quand on rejoue après un Gel, un Saut ou une déclaration juste : le journal a
+   * avancé), pause pendant qu'un coup envoyé attend son résultat, minuteur d'expiration sur le
+   * téléphone du joueur actif seulement. Sans réglage de chrono, ne fait rien.
+   */
+  private syncClock(): void {
+    const s = this.state;
+    if ((s.turnLimit ?? 0) <= 0) {
+      s.clock = null;
+      this.stopClockTimer();
+      return;
+    }
+    const n = s.log.length;
+    const cur = this.phase === 'playing' ? this.attackerOf(n) : null;
+    if (cur === null || !this.clockAppliesTo(cur)) {
+      s.clock = null;
+      this.pauseSentN = null;
+      this.stopClockTimer();
+      return;
+    }
+    const now = Date.now();
+    if (this.remotePause !== null && this.remotePause !== n) this.remotePause = null;
+    if (!s.clock || s.clock.n !== n) {
+      // Tir de face : le sort ne prend pas le tour, le temps restant est repris (même tour) au lieu de repartir de zéro.
+      const prev = s.clock;
+      const carry = !!prev && prev.n === n - 1 && frontArmedAt(s.log, n, cur);
+      s.clock = { n, left: carry && prev ? Math.max(1000, clockLeft(prev, now)) : (s.turnLimit ?? 0) * 1000, since: now };
+    }
+    const mine = cur === s.me;
+    const waiting = mine && !!s.pending;
+    const paused = waiting || this.clockHold || (!mine && this.remotePause === n);
+    const c = s.clock;
+    if (paused && c.since !== null) s.clock = { n, left: clockLeft(c, now), since: null };
+    else if (!paused && c.since === null) s.clock = { n, left: c.left, since: now };
+    // J'annonce ma pause aux autres (affichage seulement).
+    if (mine && waiting && this.pauseSentN !== n) {
+      this.pauseSentN = n;
+      this.send({ t: 'pause', n, on: true }, 'all');
+    } else if (mine && !waiting && this.pauseSentN === n) {
+      this.pauseSentN = null;
+      this.send({ t: 'pause', n, on: false }, 'all');
+    } else if (!mine) this.pauseSentN = null;
+    // Expiration : sur mon téléphone seulement, et pas si l'écran est détaché (mode un seul téléphone).
+    this.stopClockTimer();
+    const cl = s.clock;
+    if (mine && cl.since !== null && (s.mode === 'online' || this.transport)) {
+      this.clockTimer = setTimeout(() => this.onClockTimer(), Math.max(0, clockLeft(cl, now)));
+    }
+  }
+
+  private onClockTimer(): void {
+    this.clockTimer = null;
+    const s = this.state;
+    const c = s.clock;
+    if (!c || c.n !== s.log.length || c.since === null || !this.isMyTurn || s.pending) return;
+    if (clockLeft(c, Date.now()) > 0) {
+      this.syncClock(); // minuteur déclenché un peu tôt
+      return;
+    }
+    this.passTurn();
+  }
+
+  /**
+   * Temps écoulé : mon tour passe, sans aucune action. C'est un tour ordinaire du journal (calculé
+   * et envoyé par moi seul, comme un sort sur soi-même) : la rotation avance avec Gel, Saut,
+   * Inversion, Relais en attente. Je ne gagne pas de sort et un Silence qui pesait sur moi est levé.
+   */
+  private passTurn(): void {
+    const s = this.state;
+    const entry: TurnEntry = { n: s.log.length, by: s.me, target: s.me, action: { kind: 'pass' }, result: { kind: 'pass' } };
+    s.silenced = false;
+    s.log.push(entry);
+    this.broadcastTurn(entry);
+    this.emit({ type: 'timeout', entry });
+    this.changed();
   }
 
   // ---------- transport ----------
@@ -354,6 +548,7 @@ export class PlayerSession {
     transport.onMessage = (raw, from) => this.receive(raw, from);
     transport.onStatus = (up) => {
       if (up) {
+        this.pauseSentN = null; // on reannonce ma pause éventuelle après la reconnexion
         this.sendSyncAll(true);
         if (this.myActivity) this.send({ t: 'activity', a: this.myActivity }, 'all');
       } else this.activities = {};
@@ -383,6 +578,7 @@ export class PlayerSession {
     const s = this.state;
     if (s.me !== 0) return;
     if (up) {
+      this.pauseSentN = null;
       while (!s.launched && s.players.length <= peer && s.players.length < MAX_PLAYERS) s.players.push(emptySlot());
       this.sendSync(peer, true);
       this.sendRoster();
@@ -512,6 +708,8 @@ export class PlayerSession {
         setHash: s.pieceSet ? setHash(s.pieceSet) : null,
         ask: last && (ask || known === undefined),
         cfg: s.me === 0 && last ? s.spellCfg : null,
+        limit: s.me === 0 && last ? (s.turnLimit ?? 0) : undefined,
+        mode: s.me === 0 && last ? s.gameMode : undefined,
         players: s.me === 0 ? s.players.map((p) => p.name) : null,
         launched: s.me === 0 ? s.launched : undefined,
       };
@@ -524,6 +722,19 @@ export class PlayerSession {
     if (a === this.myActivity) return;
     this.myActivity = a;
     if (a) this.send({ t: 'activity', a }, 'all');
+  }
+
+  /**
+   * Envoie une réaction émoji à tous (éphémère : ni journal, ni sauvegarde, ni changement de tour).
+   * 'rate' = trop vite (1 par seconde), 'offline' = pas connecté, 'invalid' = hors liste.
+   */
+  sendEmote(id: number): 'ok' | 'rate' | 'offline' | 'invalid' {
+    if (!isEmoteId(id)) return 'invalid';
+    if (!this.transport?.connected) return 'offline';
+    if (!this.emoteSendLimit.allow(this.state.me)) return 'rate';
+    this.send({ t: 'emote', id }, 'all');
+    this.emit({ type: 'emote', from: this.state.me, id });
+    return 'ok';
   }
 
   // ---------- journal public et confidentialité ----------
@@ -596,9 +807,7 @@ export class PlayerSession {
 
   /** Classement final ou provisoire : survivants d'abord, puis éliminés du dernier au premier. */
   get ranking(): PlayerIndex[] {
-    const all = Array.from({ length: this.state.players.length }, (_, i) => i as PlayerIndex);
-    const key = (i: PlayerIndex) => this.eliminatedTurn(i) ?? Infinity;
-    return all.sort((a, b) => key(b) - key(a) || a - b);
+    return rankingOf(this.state.gameMode, this.state.log, this.state.players.length);
   }
 
   /** Pièces ajoutées en cours de partie par le sort Renfort (à la grille du joueur `owner`). */
@@ -612,7 +821,7 @@ export class PlayerSession {
       if (r.kind !== 'spell' || r.spell !== 'addpiece' || !r.piece) continue;
       const p = r.piece;
       if (!set.shapes.some((sh) => sh.id === p.shape) || base.some((b) => b.id === p.id) || out.some((x) => x.def.id === p.id)) continue;
-      out.push({ owner: e.by, def: { id: p.id, shape: p.shape, color: p.color } });
+      out.push({ owner: e.by, def: armoredCopy({ id: p.id, shape: p.shape, color: p.color }, set) });
     }
     return out;
   }
@@ -664,8 +873,88 @@ export class PlayerSession {
   get winner(): PlayerIndex | null {
     const s = this.state;
     if (!s.launched || s.firstPlayer === null || s.players.length < 2) return null;
-    const alive = this.alivePlayers;
-    return alive.length === 1 ? alive[0] : null;
+    return this.outcome.winner;
+  }
+
+  /** Fin de partie selon le mode (dernier à flot, course, munitions épuisées). */
+  get outcome() {
+    const s = this.state;
+    return outcomeOf(s.gameMode, s.log, this.playerCount);
+  }
+
+  /** Mode de jeu de la partie. */
+  get gameMode(): GameModeId {
+    return this.state.gameMode;
+  }
+
+  // ---------- modes de jeu ----------
+
+  /** Tirs laser qu'il me reste (ou qu'il reste à `p`) : Munitions limitées seulement, sinon null. */
+  ammoOf(p: PlayerIndex = this.state.me): number | null {
+    return this.state.gameMode === 'ammo' ? ammoLeft(this.state.log, p) : null;
+  }
+
+  /** Comment ce tour s'affiche pour moi (Brouillard). */
+  fogOf(e: TurnEntry | PublicTurn): FogLevel {
+    return fogLevel(this.state.gameMode, e, this.state.me);
+  }
+
+  /** Brouillard : seules mes déclarations justes comptent sur les grilles des autres. */
+  visibleSunkClaimsOf(owner: PlayerIndex): Claim[] {
+    if (this.state.gameMode !== 'fog' || owner === this.state.me) return this.sunkClaimsOf(owner);
+    return this.sunkClaimsOf(owner, this.state.me);
+  }
+
+  /** Munitions limitées : une forme supposée de mon carnet n'a pas encore été déclarée sur cette grille. */
+  private hasUntriedGuess(): boolean {
+    const s = this.state;
+    const cat = this.catalog;
+    if (!cat) return false;
+    const key = (cells: { r: number; c: number; corner?: string }[]) => cells.map((c) => cellKey(c) + (c.corner ?? '')).sort().join('|');
+    for (const t of this.aliveOpponents) {
+      if (this.targetBlocked(t)) continue;
+      const sunk = this.sunkClaimsOf(t).map((c) => c.color + c.shape + key(c.cells));
+      // Seule une déclaration RATÉE (!ok) compte comme essayée : un « bouclier touché » (ok + shield) laisse
+      // la forme redéclarable. Camouflage refuse une déclaration juste en la montrant ratée : si ce sort est
+      // possible dans la partie, un échec n'est pas concluant, donc rien n'est « essayé » (on passe à la main).
+      const failIsConclusive = !(s.spellCfg.enabled && this.spellPool.includes('camouflage'));
+      const tried = new Set(
+        failIsConclusive
+          ? s.log
+              .filter((e) => e.by === s.me && e.target === t && e.action.kind === 'claim' && e.result.kind === 'claim' && !e.result.ok)
+              .map((e) => (e.action.kind === 'claim' ? e.action.claim.color + e.action.claim.shape + key(e.action.claim.cells) : ''))
+          : [],
+      );
+      for (const g of this.notesFor(t).guesses) {
+        const def = pieceDef(g.pieceId, cat);
+        if (!def) continue;
+        const k = def.color + def.shape + key(placementParts(g, cat));
+        if (!tried.has(k) && !sunk.includes(k)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Munitions limitées : ai-je encore quelque chose à faire (tir, sort, déclaration) ? */
+  private hasPossibleAction(): boolean {
+    const s = this.state;
+    if (ammoLeft(s.log, s.me) > 0) return true;
+    if (s.spells.some((id) => this.spellBlocked(id) === null)) return true;
+    return this.hasUntriedGuess();
+  }
+
+  /** Munitions limitées : passer mon tour (permis seulement sans munitions). */
+  pass(): boolean {
+    const s = this.state;
+    if (s.gameMode !== 'ammo' || ammoLeft(s.log, s.me) > 0) return false;
+    return this.act({ kind: 'spell', spell: 'self', opt: 'pass' }, s.me);
+  }
+
+  /** Munitions limitées : si c'est mon tour et que je ne peux plus rien faire, je passe tout seul. */
+  private autoPass(): void {
+    const s = this.state;
+    if (s.gameMode !== 'ammo' || !this.isMyTurn || s.pending || this.hasPossibleAction()) return;
+    this.pass();
   }
 
   get phase(): Phase {
@@ -700,32 +989,81 @@ export class PlayerSession {
     return out;
   }
 
-  /** Numéro du dernier tour où `owner` a mélangé sa grille (-1 = jamais) : les anciennes infos sont périmées. */
-  notesResetAt(owner: PlayerIndex): number {
-    let n = -1;
-    for (const e of this.state.log) if (e.by === owner && e.action.kind === 'spell' && e.action.spell === 'shuffle') n = e.n;
-    return n;
+  /**
+   * Mes pièces blindées dont le bouclier est brisé (et qui ne sont pas coulées pour autant).
+   * Recalculé à partir du journal : mon secret (`shieldId`) ou, à défaut, la pièce blindée de
+   * la déclaration. Une pièce ressuscitée revient SANS bouclier.
+   */
+  get myShieldBroken(): Set<string> {
+    const out = new Set<string>();
+    const s = this.state;
+    for (const e of s.log) {
+      if (e.target === s.me && e.by !== s.me && e.action.kind === 'claim' && e.result.kind === 'claim' && e.result.shield) {
+        let id = e.secret?.shieldId;
+        if (!id) {
+          const c = e.action.claim;
+          id = this.myPieces.find((p) => p.armored === true && p.color === c.color && p.shape === c.shape && !out.has(p.id))?.id;
+        }
+        if (id) out.add(id);
+      }
+      for (const r of s.revives) if (r.n === e.n) out.delete(r.id);
+    }
+    for (const r of s.revives) if (r.n >= s.log.length) out.delete(r.id);
+    return out;
   }
 
-  /** Pièces de `owner` coulées (déclarations justes de n'importe qui), moins celles qu'il a ressuscitées. */
-  sunkClaimsOf(owner: PlayerIndex): Claim[] {
-    const out: Claim[] = [];
+  /**
+   * Déclarations justes visant `owner` : pièces coulées et boucliers brisés, vus par le journal
+   * public. Une Résurrection retire la pièce coulée (elle revient sans bouclier). Une pièce
+   * coulée retire son bouclier brisé (même couleur et forme). Un bouclier brisé garde la
+   * position déclarée ; après une Tempête de `owner` cette position n'est plus sûre (`stale`).
+   */
+  private claimStateOf(owner: PlayerIndex, onlyBy?: PlayerIndex): { sunk: Claim[]; shield: ShieldInfo[] } {
+    const sunk: Claim[] = [];
+    const shield: ShieldInfo[] = [];
     const key = (cells: { r: number; c: number }[]) => cells.map(cellKey).sort().join('|');
     for (const e of this.state.log) {
-      if (e.target === owner && e.by !== owner && e.action.kind === 'claim' && e.result.kind === 'claim' && e.result.ok) out.push(e.action.claim);
-      else if (e.by === owner && e.action.kind === 'spell' && e.action.spell === 'shuffle') out.length = 0; // grille mélangée : tout est à refaire
-      else if (e.by === owner && e.action.kind === 'spell' && e.action.spell === 'revive' && e.action.cells && e.action.color && e.action.shape) {
+      if (e.target === owner && e.by !== owner && (onlyBy === undefined || e.by === onlyBy) && e.action.kind === 'claim' && e.result.kind === 'claim' && e.result.ok) {
+        const c = e.action.claim;
+        if (e.result.shield) {
+          shield.push({ claim: c, stale: false });
+        } else {
+          sunk.push(c);
+          const k = key(c.cells);
+          let i = shield.findIndex((x) => x.claim.color === c.color && x.claim.shape === c.shape && key(x.claim.cells) === k);
+          if (i < 0) i = shield.findIndex((x) => x.claim.color === c.color && x.claim.shape === c.shape);
+          if (i >= 0) shield.splice(i, 1);
+        }
+      } else if (e.by === owner && e.action.kind === 'spell' && e.action.spell === 'revive' && e.action.cells && e.action.color && e.action.shape) {
         const { color, shape } = e.action;
         const k = key(e.action.cells);
-        for (let i = out.length - 1; i >= 0; i--) {
-          if (out[i].color === color && out[i].shape === shape && key(out[i].cells) === k) {
-            out.splice(i, 1);
+        for (let i = sunk.length - 1; i >= 0; i--) {
+          if (sunk[i].color === color && sunk[i].shape === shape && key(sunk[i].cells) === k) {
+            sunk.splice(i, 1);
             break;
           }
         }
+      } else if (e.by === owner && e.action.kind === 'spell' && e.action.spell === 'shuffle') {
+        for (const x of shield) x.stale = true; // pièces déplacées au hasard : on ne sait plus où elles sont
       }
     }
-    return out;
+    return { sunk, shield };
+  }
+
+  /** Pièces de `owner` coulées (déclarations justes de n'importe qui), moins celles qu'il a ressuscitées. */
+  sunkClaimsOf(owner: PlayerIndex, onlyBy?: PlayerIndex): Claim[] {
+    return this.claimStateOf(owner, onlyBy).sunk;
+  }
+
+  /** Pièces blindées de `owner` dont le bouclier est brisé (publiquement), pas encore coulées. */
+  shieldClaimsOf(owner: PlayerIndex, onlyBy?: PlayerIndex): ShieldInfo[] {
+    return this.claimStateOf(owner, onlyBy).shield;
+  }
+
+  /** Brouillard : seuls les boucliers que j'ai brisés comptent sur les grilles des autres. */
+  visibleShieldClaimsOf(owner: PlayerIndex): ShieldInfo[] {
+    if (this.state.gameMode !== 'fog' || owner === this.state.me) return this.shieldClaimsOf(owner);
+    return this.shieldClaimsOf(owner, this.state.me);
   }
 
   /** Pièces adverses que j'ai coulées (partie à deux : compatibilité). */
@@ -801,6 +1139,21 @@ export class PlayerSession {
     this.changed();
   }
 
+  /** Mode test seulement : remplace mon placement en pleine partie (les règles sont vérifiées par l'appelant). */
+  sandboxSetPlacement(placement: Placement[]): boolean {
+    if (!this.state.sandbox) return false;
+    this.state.placement = placement;
+    this.changed();
+    return true;
+  }
+
+  /** Mode test seulement : je passe mon tour sans rien faire (pour laisser rejouer l'autre joueur). */
+  sandboxPass(): boolean {
+    if (!this.state.sandbox || !this.isMyTurn || this.state.pending) return false;
+    this.passTurn();
+    return true;
+  }
+
   /** Valide le placement complet et annonce "Prêt". Retourne false si invalide. */
   markReady(): boolean {
     const cat = this.catalog;
@@ -823,8 +1176,18 @@ export class PlayerSession {
     return null;
   }
 
+  /** Mon tir de face est-il armé (Tir de face lancé juste avant, dans ce tour) ? */
+  get frontArmed(): boolean {
+    const s = this.state;
+    return this.isMyTurn && !s.pending && frontArmedAt(s.log, s.log.length, s.me);
+  }
+
+  /**
+   * Tire. Si un Tir de face est armé, ce tir EST un tir de face (c'est le « prochain tir simple »
+   * du lanceur) : l'action porte `front: true`.
+   */
   shoot(edge: Edge, target: PlayerIndex = this.opp): boolean {
-    return this.act({ kind: 'shot', edge }, target);
+    return this.act(this.frontArmed ? { kind: 'shot', edge, front: true } : { kind: 'shot', edge }, target);
   }
 
   claim(claim: Claim, target: PlayerIndex = this.opp): boolean {
@@ -834,6 +1197,7 @@ export class PlayerSession {
   private act(action: Action, target: PlayerIndex): boolean {
     const s = this.state;
     if (!this.isMyTurn || s.pending) return false;
+    if (s.gameMode === 'ammo' && lasersIn(action) > ammoLeft(s.log, s.me)) return false; // Munitions limitées : pas de tir sans munitions
     const own = isOwnAction(action);
     if (own) target = s.me;
     else if (this.targetBlocked(target)) return false;
@@ -846,6 +1210,7 @@ export class PlayerSession {
       this.broadcastTurn(entry);
       this.emit({ type: 'outcome', entry });
       this.changed();
+      this.autoPass(); // Munitions limitées : un Gel peut me rendre la main sans rien à faire
       return true;
     }
     s.pending = { n, target, action };
@@ -866,13 +1231,13 @@ export class PlayerSession {
    * de jeu de pièces (`set`) : les invités devront alors l'accepter. `lobby` : rouvre le
    * salon (pour ajouter ou retirer des joueurs) au lieu de relancer tout de suite.
    */
-  startNewGame(set?: PieceSet, cfg?: SpellConfig, lobby = false): boolean {
+  startNewGame(set?: PieceSet, cfg?: SpellConfig, lobby = false, limit?: number, gameMode?: GameModeId): boolean {
     const s = this.state;
     if (s.me !== 0) return false;
     const gameId = newGameId();
-    this.resetFor(gameId, set ?? null, cfg, lobby);
+    this.resetFor(gameId, set ?? null, cfg, lobby, limit, gameMode);
     this.state.myNewGameId = gameId;
-    this.send({ t: 'newgame', gameId, set: this.state.pieceSet, cfg: this.state.spellCfg, lobby }, 'all');
+    this.send({ t: 'newgame', gameId, set: this.state.pieceSet, cfg: this.state.spellCfg, limit: this.state.turnLimit ?? 0, mode: this.state.gameMode, lobby }, 'all');
     this.emit({ type: 'newgame' });
     this.changed();
     return true;
@@ -884,9 +1249,9 @@ export class PlayerSession {
   }
 
   /** Repart de zéro pour une nouvelle partie, en gardant les joueurs et le jeu (sauf changement). */
-  private resetFor(gameId: string, newSet: PieceSet | null, cfg?: SpellConfig | null, lobby = false): void {
+  private resetFor(gameId: string, newSet: PieceSet | null, cfg?: SpellConfig | null, lobby = false, limit?: number | null, gameMode?: GameModeId | null): void {
     const s = this.state;
-    const next = freshState(s.mode, s.me, s.myName, gameId, s.pieceSet, cfg ?? s.spellCfg, s.players.map((p) => p.name));
+    const next = freshState(s.mode, s.me, s.myName, gameId, s.pieceSet, cfg ?? s.spellCfg, s.players.map((p) => p.name), limit ?? s.turnLimit ?? 0, gameMode ?? s.gameMode);
     next.launched = s.mode !== 'online' || !lobby;
     for (let i = 0; i < next.players.length; i++) {
       next.players[i].setHash = s.players[i].setHash;
@@ -908,8 +1273,32 @@ export class PlayerSession {
   // ---------- réception ----------
 
   receive(raw: unknown, from: PlayerIndex): void {
+    this.receiveMessage(raw, from);
+    this.autoPass();
+  }
+
+  /** Un message refusé à cause d'un mode de jeu inconnu : on le dit au lieu de rester muet. */
+  private reportUnknownMode(raw: unknown): void {
+    let m: unknown = raw;
+    if (typeof raw === 'string' && raw.length < 200_000) {
+      try {
+        m = JSON.parse(raw);
+      } catch {
+        return;
+      }
+    }
+    if (m && typeof m === 'object' && !Array.isArray(m) && parseMode((m as { mode?: unknown }).mode) === null) {
+      this.emit({ type: 'error', message: 'Cette partie utilise un mode de jeu que ce téléphone ne connaît pas. Mettez l’app à jour (rechargez-la) sur chaque téléphone.' });
+    }
+  }
+
+  private receiveMessage(raw: unknown, from: PlayerIndex): void {
     const msg = parseMessage(raw);
-    if (!msg || !isPlayer(from) || from === this.state.me) return;
+    if (!msg) {
+      this.reportUnknownMode(raw);
+      return;
+    }
+    if (!isPlayer(from) || from === this.state.me) return;
     const s = this.state;
     switch (msg.t) {
       case 'sync':
@@ -940,7 +1329,7 @@ export class PlayerSession {
         this.onTurn(msg.turn, from);
         return;
       case 'newgame':
-        if (from === 0) this.onNewGame(msg.gameId, msg.set, msg.cfg ?? null, msg.lobby === true);
+        if (from === 0) this.onNewGame(msg.gameId, msg.set, msg.cfg ?? null, msg.lobby === true, msg.limit ?? null, msg.mode ?? DEFAULT_MODE);
         return;
       case 'set-accept':
         if (s.me === 0 && msg.hash === this.mySetHash && s.players[from]) {
@@ -966,8 +1355,19 @@ export class PlayerSession {
           this.refresh();
         }
         return;
+      case 'pause':
+        // Affichage seulement : seul le joueur actif peut mettre son chrono en pause chez les autres.
+        if (msg.n === s.log.length && from === this.attackerOf(msg.n)) {
+          this.remotePause = msg.on ? msg.n : null;
+          this.refresh();
+        }
+        return;
       case 'assign':
         if (from === 0) this.setIndex(msg.you);
+        return;
+      case 'emote':
+        // Affichage seulement : ne touche ni au journal, ni au tour, ni au chrono, et rien n'est sauvegardé.
+        if (from < s.players.length && this.emoteRecvLimit.allow(from)) this.emit({ type: 'emote', from, id: msg.id });
         return;
     }
   }
@@ -984,10 +1384,10 @@ export class PlayerSession {
     this.changed();
   }
 
-  private onNewGame(gameId: string, set: PieceSet | null, cfg: SpellConfig | null, lobby: boolean): void {
+  private onNewGame(gameId: string, set: PieceSet | null, cfg: SpellConfig | null, lobby: boolean, limit: number | null, gameMode: GameModeId): void {
     const s = this.state;
     if (gameId === s.gameId) return;
-    this.resetFor(gameId, s.me !== 0 ? set : null, s.me !== 0 ? cfg : null, lobby);
+    this.resetFor(gameId, s.me !== 0 ? set : null, s.me !== 0 ? cfg : null, lobby, s.me !== 0 ? limit : null, s.me !== 0 ? gameMode : null);
     if (this.state.proposedSet) this.emit({ type: 'set-proposed' });
     this.emit({ type: 'newgame' });
     this.sendSyncAll(false);
@@ -1012,13 +1412,13 @@ export class PlayerSession {
         }
       } else if (from === 0 && theirLen === 0 && (this.phase === 'over' || !s.launched || s.log.length === 0)) {
         // l'hôte a lancé une nouvelle partie pendant que nous étions déconnectés
-        this.resetFor(msg.gameId, msg.set, msg.cfg, msg.launched === false);
+        this.resetFor(msg.gameId, msg.set, msg.cfg, msg.launched === false, msg.limit, msg.mode ?? DEFAULT_MODE);
         this.emit({ type: 'newgame' });
         this.onSync(msg, from);
         return;
       } else if (s.me === 0 && s.myNewGameId === s.gameId && s.log.length === 0) {
         // j'ai lancé une nouvelle partie que cet invité n'a pas reçue : je la renvoie
-        this.send({ t: 'newgame', gameId: s.gameId, set: s.pieceSet, cfg: s.spellCfg, lobby: !s.launched }, from);
+        this.send({ t: 'newgame', gameId: s.gameId, set: s.pieceSet, cfg: s.spellCfg, limit: s.turnLimit ?? 0, mode: s.gameMode, lobby: !s.launched }, from);
         return;
       } else {
         this.emit({ type: 'error', message: 'Ce téléphone joue une autre partie. Lancez une nouvelle partie de chaque côté.' });
@@ -1039,6 +1439,8 @@ export class PlayerSession {
     if (msg.name) s.players[from].name = msg.name;
     s.players[from].ready = msg.ready;
     if (from === 0 && s.me !== 0 && msg.cfg && s.log.length === 0 && !s.ready) s.spellCfg = cloneSpellConfig(msg.cfg);
+    if (from === 0 && s.me !== 0 && msg.limit !== undefined && s.log.length === 0 && !s.ready) s.turnLimit = sanitizeTurnLimit(msg.limit);
+    if (from === 0 && s.me !== 0 && msg.mode && s.log.length === 0 && !s.ready) s.gameMode = msg.mode;
 
     // Jeu de pièces
     if (from === 0 && s.me !== 0 && msg.set) {
@@ -1126,6 +1528,12 @@ export class PlayerSession {
     if (!alive.includes(turn.by)) return 'joueur éliminé';
     const own = isOwnAction(turn.action);
     if (own !== (turn.target === turn.by)) return 'cible incohérente';
+    if (turn.action.kind === 'claim' && turn.result.kind === 'claim' && turn.result.shield) {
+      const c = turn.action.claim;
+      const armored = s.pieceSet?.entries.some((e) => e.armored === true && e.shape === c.shape && e.color === c.color);
+      if (!armored) return 'bouclier sur une pièce non blindée';
+    }
+    if (turn.action.kind === 'pass' && !s.sandbox && !((s.turnLimit ?? 0) > 0 && this.clockAppliesTo(turn.by))) return 'pas de chrono dans cette partie';
     if (!own) {
       if (!alive.includes(turn.target)) return 'cible éliminée';
       const forced = this.forcedTargetOf(n);
@@ -1139,11 +1547,23 @@ export class PlayerSession {
       if ((def.minPlayers ?? 2) > this.playerCount) return 'sort réservé aux parties à plus de joueurs';
       if (minAliveFor(def.id) > alive.length) return 'sort sans effet avec si peu de joueurs en jeu';
       if (def.id === 'freeze' && this.frozenAt(n).includes(turn.target)) return 'joueur déjà gelé';
+      if (def.id === 'front' && frontArmedAt(s.log, n, turn.by)) return 'Tir de face déjà armé';
       if (def.param === 'player') {
         const who = turn.action.who;
         if (who === undefined || who === turn.by || who >= this.playerCount || !alive.includes(who)) return 'joueur désigné invalide';
       }
     }
+    // Tir de face : seulement juste après un Tir de face lancé par le même joueur, dans ce tour
+    if (turn.action.kind === 'shot' && turn.action.front && !frontArmedAt(s.log, n, turn.by)) return 'tir de face sans sort armé';
+    // Munitions limitées : le Tir de face compte pour 1 tir (comme spellBlocked)
+    if (turn.action.kind === 'spell' && turn.action.spell === 'front' && s.gameMode === 'ammo' && ammoLeft(s.log, turn.by) < 1) return 'plus assez de munitions';
+    // Règles du mode de jeu
+    if (turn.action.kind === 'pass') {
+      // tour passé par le chrono (ou le mode test) : déjà validé plus haut, toujours permis
+    } else if (isPass(turn)) {
+      if (s.gameMode !== 'ammo') return 'passage interdit dans ce mode';
+      if (ammoLeft(s.log, turn.by) > 0) return 'passage alors qu’il reste des munitions';
+    } else if (s.gameMode === 'ammo' && lasersIn(turn.action) > ammoLeft(s.log, turn.by)) return 'plus assez de munitions';
     return null;
   }
 
@@ -1228,7 +1648,7 @@ export class PlayerSession {
     if (turn.target === turn.by) entry.result = this.ownResult(turn.n, turn.action); // jamais de confiance : je recalcule
     s.log.push(entry);
     this.afterOthers(entry);
-    this.emit({ type: 'turn', entry });
+    this.emit(entry.action.kind === 'pass' ? { type: 'timeout', entry } : { type: 'turn', entry });
     this.afterEliminations(entry);
     return 'ok';
   }
@@ -1278,6 +1698,7 @@ export class PlayerSession {
       return;
     }
     if (this.phase !== 'playing') return;
+    if (action.kind === 'pass') return; // un tour passé n'est jamais une action à résoudre
     if (action.kind === 'spell' && (action.spell === 'hidden' || action.spell === 'self')) return; // jamais une action à résoudre
     const probe: PublicTurn = { n, by: from, target: s.me, action, result: action.kind === 'shot' ? { kind: 'shot', exit: { side: 'top', index: 0 }, colors: [] } : action.kind === 'claim' ? { kind: 'claim', ok: false } : { kind: 'spell', spell: action.spell } };
     const err = this.turnError(probe);
@@ -1300,52 +1721,74 @@ export class PlayerSession {
     const cat = this.catalog!;
     const sunk = this.mySunk;
     const target = s.me;
+    if (action.kind === 'pass') return { n, by, target: by, action, result: { kind: 'pass' } };
     if (action.kind === 'shot') {
-      const shot = this.fire([action.edge], sunk);
-      return { n, by, target, action, result: { kind: 'shot', exit: shot.shots[0].exit, colors: shot.shots[0].colors }, secret: { hits: shot.hits, path: shot.paths[0], paths: shot.paths } };
+      const shot = action.front ? this.fireFront(action.edge, sunk) : this.fire([action.edge], sunk);
+      return { n, by, target, action, result: shotResult(shot.shots[0]), secret: { hits: shot.hits, path: shot.paths[0], paths: shot.paths } };
     }
     if (action.kind === 'spell') return this.resolveSpell(n, by, action, sunk);
-    let check = checkClaim(s.placement, sunk, action.claim, cat);
+    let check = checkClaim(s.placement, sunk, action.claim, cat, RULES, this.myShieldBroken);
     if (s.fx.camouflage) {
       s.fx.camouflage = false;
       check = { ok: false };
     }
     let eliminated = false;
-    if (check.ok && check.pieceId) eliminated = this.myPieces.every((p) => p.id === check.pieceId || sunk.has(p.id));
+    if (check.ok && check.pieceId && !check.shield) eliminated = this.myPieces.every((p) => p.id === check.pieceId || sunk.has(p.id));
     return {
       n,
       by,
       target,
       action,
-      result: eliminated ? { kind: 'claim', ok: true, eliminated: true } : { kind: 'claim', ok: check.ok },
-      secret: { hits: [], path: [], sunkId: check.ok ? check.pieceId : undefined },
+      result: eliminated ? { kind: 'claim', ok: true, eliminated: true } : check.shield ? { kind: 'claim', ok: true, shield: true } : { kind: 'claim', ok: check.ok },
+      secret: { hits: [], path: [], sunkId: check.ok && !check.shield ? check.pieceId : undefined, shieldId: check.shield ? check.pieceId : undefined },
     };
   }
 
-  /** Un ou plusieurs tirs sur mon plateau, avec les effets Brume, Leurre et Mirage. */
+  /** Un ou plusieurs tirs sur mon plateau, avec les effets Brume (grille vue comme vide) et Leurre. */
   private fire(edges: Edge[], sunk: Set<string>) {
     const s = this.state;
     const cat = this.catalog!;
     const removed = RULES.sunkPiecesAreRemoved ? sunk : new Set<string>();
     const fx = s.fx;
-    const grid = fx.mirage ? buildGrid([], cat) : buildGrid(s.placement, cat, removed);
+    const grid = fx.fog ? buildGrid([], cat) : buildGrid(s.placement, cat, removed);
     const palette = [...new Set(cat.pieces.map((p) => p.color))];
-    const shots: { exit: Edge; colors: string[] }[] = [];
+    const shots: { exit: Edge; colors: string[]; ghosts?: number }[] = [];
     const paths: { x: number; y: number }[][] = [];
     const hits: string[] = [];
     edges.forEach((edge, i) => {
       const res = traceLaser(grid, edge);
       let colors = res.hits.map((id) => pieceDef(id, cat)?.color).filter((c): c is string => !!c);
-      if (fx.fog) colors = [];
       if (fx.decoy && i === 0 && palette.length) colors = [...colors, palette[Math.floor(this.random() * palette.length)]];
-      shots.push({ exit: res.exit, colors });
+      // Fantômes traversés : seulement leur nombre, jamais leur couleur. Sous Brume la grille est vide : rien.
+      shots.push(res.ghosts.length ? { exit: res.exit, colors, ghosts: res.ghosts.length } : { exit: res.exit, colors });
       paths.push(res.path);
       hits.push(...res.hits);
     });
     fx.fog = false;
     fx.decoy = false;
-    fx.mirage = false;
     return { shots, paths, hits };
+  }
+
+  /**
+   * Tir de face sur mon plateau : la première pièce de la ligne, par sa couleur et sa distance
+   * (voir traceFront). Mêmes pièces visibles qu'un tir normal (coulées retirées selon
+   * RULES.sunkPiecesAreRemoved, fantômes traversés). Brume : grille vue vide, donc « rien touché »
+   * (l'effet est consommé). Leurre : sans effet sur un tir de face (il n'annonce qu'une couleur, une
+   * fausse couleur donnerait aussi une fausse distance) et conservé pour le prochain tir ordinaire.
+   * Pièce blindée : aucun effet (le tir ne fait que renseigner).
+   */
+  private fireFront(edge: Edge, sunk: Set<string>) {
+    const s = this.state;
+    const cat = this.catalog!;
+    const removed = RULES.sunkPiecesAreRemoved ? sunk : new Set<string>();
+    const grid = s.fx.fog ? buildGrid([], cat) : buildGrid(s.placement, cat, removed);
+    const res = traceFront(grid, edge);
+    s.fx.fog = false;
+    const color = res.hit ? pieceDef(res.hit.pieceId, cat)?.color : undefined;
+    const front = res.hit && color ? { color, dist: res.hit.dist } : null;
+    const shot: { exit: Edge; colors: string[]; ghosts?: number; front: { color: string; dist: number } | null } = { exit: res.exit, colors: [], front };
+    if (res.ghosts.length) shot.ghosts = res.ghosts.length;
+    return { shots: [shot], paths: [res.path], hits: res.hit ? [res.hit.pieceId] : [] };
   }
 
   private resolveSpell(n: number, by: PlayerIndex, a: SpellAction, sunk: Set<string>): TurnEntry {
@@ -1417,6 +1860,7 @@ export class PlayerSession {
 
   /** Résultat (vérifiable par tous) d'un sort que le lanceur résout lui-même. */
   private ownResult(n: number, a: Action): Result {
+    if (a.kind === 'pass') return { kind: 'pass' };
     if (a.kind !== 'spell') return { kind: 'claim', ok: false };
     if (a.spell === 'addpiece') {
       const set = this.state.pieceSet;
@@ -1435,7 +1879,6 @@ export class PlayerSession {
     const s = this.state;
     const a = entry.action;
     if (a.kind !== 'spell') return;
-    if (a.spell === 'shuffle') s.notes = { ...s.notes, [String(entry.by)]: EMPTY_NOTES }; // sa grille est mélangée : mon carnet sur lui repart à zéro
     if (a.spell === 'silenceall' && this.isAlive(s.me)) s.silenced = true;
   }
 
@@ -1460,10 +1903,11 @@ export class PlayerSession {
   private afterMine(entry: TurnEntry): void {
     const s = this.state;
     const cfg = s.spellCfg;
-    if (cfg.enabled) {
-      const mine = s.log.filter((e) => e.by === s.me).length;
+    if (cfg.enabled && !isPass(entry)) {
+      const mine = s.log.filter((e) => e.by === s.me && !isPass(e) && !keepsTurn(e)).length; // ni un tour passé, ni Gel / Tir de face (ils ne prennent pas le tour)
       if (cfg.everyTurns > 0 && mine % cfg.everyTurns === 0) this.gain();
-      if (cfg.onSink && entry.result.kind === 'claim' && entry.result.ok) this.gain();
+      if (s.gameMode === 'rain' && mine % MODE_PARAMS.rainEvery === 0) this.gain(); // Pluie de sorts : un sort de plus tous les N de mes tours
+      if (cfg.onSink && entry.result.kind === 'claim' && entry.result.ok && !entry.result.shield) this.gain(); // un bouclier brisé ne coule rien
     }
     const r = entry.result;
     if (r.kind !== 'spell') return;
@@ -1498,7 +1942,13 @@ export class PlayerSession {
     if (id === 'revive' && this.mySunk.size === 0) return 'Aucune de tes pièces n’est coulée.';
     if (def.target === 'opp' && this.aliveOpponents.length === 0) return 'Plus personne à viser.';
     if (id === 'freeze' && this.targetChoices('freeze').length === 0) return 'Le joueur que tu pourrais viser est déjà gelé.';
+    if (id === 'front') {
+      if (this.frontArmed) return 'Ton tir de face est déjà armé : tire.';
+      if (this.aliveOpponents.length === 0) return 'Plus personne à viser.';
+      if (s.gameMode === 'ammo' && ammoLeft(s.log, s.me) < 1) return 'Pas assez de munitions : le tir de face compte pour 1 tir.';
+    }
     if (def.param === 'player' && this.whoChoices(id).length === 0) return 'Aucun joueur à désigner utilement.';
+    if (s.gameMode === 'ammo' && laserCostOfSpell(id) > ammoLeft(s.log, s.me)) return `Pas assez de munitions : ce sort tire ${laserCostOfSpell(id)} lasers.`;
     return null;
   }
 
@@ -1521,11 +1971,27 @@ export class PlayerSession {
     if (def.target === 'self') {
       action = { kind: 'spell', spell: 'self' };
     } else if (id === 'shuffle') {
-      // Tempête publique : TOUTES mes pièces sont replacées au hasard, les coulées reviennent en jeu.
-      const next = tryRandomPlacement({ ...this.catalog!, pieces: this.myPieces }, { random: () => this.random() });
-      if (!next) return false;
-      shuffled = next;
-      action = { kind: 'spell', spell: 'shuffle' };
+      // Tempête publique : au plus 3 de mes pièces VIVANTES partent au hasard (rotation comprise) ;
+      // les coulées restent coulées. Les autres ne voient que le nombre de pièces déplacées.
+      const sunk = this.mySunk;
+      const pool = this.state.placement.map((p) => p.pieceId).filter((pid) => !sunk.has(pid));
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(this.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      const chosen = pool.slice(0, SHUFFLE_MAX);
+      if (!chosen.length) return false;
+      let current = this.alivePlacement();
+      const moved: Placement[] = [];
+      for (const pid of chosen) {
+        const others = current.filter((p) => p.pieceId !== pid);
+        const spot = randomSpot(others, this.catalog!, pid, () => this.random());
+        if (!spot) return false;
+        moved.push(spot);
+        current = [...others, spot];
+      }
+      shuffled = moved;
+      action = { kind: 'spell', spell: 'shuffle', count: moved.length };
     } else if (id === 'revive') {
       // Résurrection publique : tout le monde voit quelle pièce revient en jeu.
       const ids = [...this.mySunk];
@@ -1557,8 +2023,8 @@ export class PlayerSession {
     s.spells.splice(s.spells.indexOf(id), 1);
     if (added) s.placement = [...s.placement, added];
     if (shuffled) {
-      for (const sunkId of this.mySunk) s.revives.push({ n, id: sunkId });
-      s.placement = shuffled;
+      const movedPlaced = shuffled;
+      s.placement = s.placement.map((p) => movedPlaced.find((m) => m.pieceId === p.pieceId) ?? p);
     }
     if (reviveId) {
       s.revives.push({ n, id: reviveId });
@@ -1588,11 +2054,17 @@ export class PlayerSession {
     const set = this.state.pieceSet;
     if (!set || !spot || !action.shape || !action.color) return null;
     if (!catalogOf(set).pieces.some((b) => b.shape === action.shape && b.color === action.color)) return null;
-    const def: PieceDef = { id: `x${n}.${action.shape}.${action.color}`, shape: action.shape, color: action.color };
+    const def: PieceDef = armoredCopy({ id: `x${n}.${action.shape}.${action.color}`, shape: action.shape, color: action.color }, set);
     const cat = this.catalog!;
     const cand: Placement = { pieceId: def.id, r: spot.r, c: spot.c, rot: spot.rot };
-    // une pièce coulée n'occupe plus sa place : on peut poser dessus
-    const errors = validatePlacement([...this.alivePlacement(), cand], { ...cat, pieces: [...cat.pieces, def] });
+    const full = { ...cat, pieces: [...cat.pieces, def] };
+    // Le joueur ne superpose JAMAIS lui-même : aucune case commune avec une pièce, vivante ou coulée
+    // (seuls les sorts au hasard posent sur une coulée). Test case par case : une vivante peut déjà
+    // recouvrir une coulée après un Déménagement, donc on ne passe pas tout le plateau à validatePlacement.
+    const taken = new Set<string>();
+    for (const p of this.state.placement) for (const cell of placementCells(p, cat)) taken.add(`${cell.r},${cell.c}`);
+    if (placementCells(cand, full).some((cell) => taken.has(`${cell.r},${cell.c}`))) return null;
+    const errors = validatePlacement([...this.alivePlacement(), cand], full);
     return errors.length === 0 ? cand : null;
   }
 
@@ -1623,9 +2095,6 @@ export class PlayerSession {
         }
         return false;
       }
-      case 'mirage':
-        s.fx.mirage = true;
-        return true;
       case 'camouflage':
         s.fx.camouflage = true;
         return true;

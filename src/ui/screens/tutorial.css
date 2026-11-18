@@ -1,0 +1,140 @@
+/* Tutoriel interactif : mise en page pour téléphone en portrait, dans le style « papier ».
+   Fichier à part, chargé par src/ui/screens/tutorial.ts. */
+
+.tuto-progress-wrap {
+  padding: 8px 12px 4px;
+  max-width: 560px;
+  width: 100%;
+  margin: 0 auto;
+}
+.tuto-progress {
+  display: flex;
+  gap: 4px;
+}
+.tuto-seg {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--paper-3);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.tuto-seg i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.25s var(--ease);
+}
+.tuto-where {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.tuto-skip {
+  margin-left: auto;
+}
+
+/* La bulle d'explication : une fiche de papier avec un trait d'encre sur le côté. */
+.tuto-bubble {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  padding: 12px 14px;
+}
+.tuto-bubble-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.tuto-bubble h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 1.15rem;
+}
+.tuto-bubble p {
+  margin: 4px 0 0;
+}
+
+/* Résultat d'une action (tir, marque, déclaration…). */
+.tuto-note {
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--paper-2);
+  padding: 10px 14px;
+}
+.tuto-note p {
+  margin: 4px 0 0;
+}
+.tuto-note-ok {
+  border-color: var(--ok);
+  background: var(--ok-faint);
+}
+.tuto-note-warn {
+  border-color: var(--warn);
+  background: var(--warn-faint);
+}
+.tuto-hint {
+  align-self: flex-start;
+}
+.tuto-spell {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.tuto-recap-list {
+  margin: 8px 0;
+  padding-left: 18px;
+}
+.tuto-recap-list li {
+  margin: 4px 0;
+}
+
+/* Navigation en bas : toujours visible, avec la marge de sécurité de l'iPhone. */
+.tuto-nav {
+  background: var(--paper-2);
+  border-top: 1px solid var(--line);
+  padding: 8px 12px calc(var(--safe-bottom) + 8px);
+}
+.tuto-nav-inner {
+  display: flex;
+  gap: 10px;
+  max-width: 560px;
+  margin: 0 auto;
+}
+.tuto-nav-inner .btn {
+  flex: 1;
+  justify-content: center;
+  gap: 6px;
+}
+.tuto-lock {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* Proposition discrète sur l'accueil. */
+.tuto-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  font-size: 0.92rem;
+}
+.tuto-offer p {
+  margin: 0;
+  flex: 1 1 200px;
+}
+.tuto-offer-actions {
+  display: flex;
+  gap: 6px;
+}

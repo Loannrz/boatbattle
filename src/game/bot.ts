@@ -22,6 +22,10 @@ export function driveBot(bot: PlayerSession, delayMs = 900): () => void {
       return;
     }
     if (bot.isMyTurn && !bot.state.pending) {
+      if (bot.ammoOf() === 0) {
+        bot.pass(); // Munitions limitées : plus de tirs, le robot ne déclare ni ne lance de sort
+        return;
+      }
       const done = bot.state.log.filter((e) => e.by === bot.state.me && e.action.kind === 'shot').map((e) => (e.action as { edge: Edge }).edge);
       const all: Edge[] = [];
       for (const side of ['top', 'bottom', 'left', 'right'] as Side[]) for (let i = 0; i < GRID_SIZE; i++) all.push({ side, index: i });

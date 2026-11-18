@@ -23,12 +23,22 @@ export interface ShapeDef {
   id: string;
   name: string;
   parts: Part[];
+  /**
+   * Forme fantôme : le laser la traverse sans la toucher (comme une case vide). Elle ne
+   * contient que des cases pleines. Absent = forme ordinaire (anciens jeux enregistrés).
+   */
+  ghost?: boolean;
 }
 
 export interface SetEntry {
   shape: string; // id d'une forme du jeu
   color: string; // id d'une couleur de la palette
   count: number;
+  /**
+   * Pièces blindées : chaque exemplaire de cette ligne doit être déclaré juste DEUX fois
+   * pour être coulé (la première brise le bouclier). Absent = non blindé (anciens jeux).
+   */
+  armored?: boolean;
 }
 
 export interface PieceSet {
@@ -43,6 +53,8 @@ export interface PieceDef {
   id: string;
   shape: string;
   color: string;
+  /** Blindée : deux déclarations justes pour la couler (voir SetEntry.armored). Absent = non. */
+  armored?: boolean;
 }
 
 /** Jeu "déplié", prêt pour le moteur. */
@@ -72,9 +84,18 @@ export function catalogOf(set: PieceSet): Catalog {
   for (const s of set.shapes) shapes[s.id] = s;
   const pieces: PieceDef[] = [];
   for (const e of set.entries) {
-    for (let k = 1; k <= e.count; k++) pieces.push({ id: `${e.shape}.${e.color}.${k}`, shape: e.shape, color: e.color });
+    for (let k = 1; k <= e.count; k++) {
+      const def: PieceDef = { id: `${e.shape}.${e.color}.${k}`, shape: e.shape, color: e.color };
+      if (e.armored === true) def.armored = true;
+      pieces.push(def);
+    }
   }
   return { set, pieces, shapes };
+}
+
+/** La pièce `pieceId` est-elle de forme fantôme ? */
+export function isGhostPiece(catalog: Catalog, pieceId: string): boolean {
+  return isGhostShape(shapeOf(catalog, pieceId));
 }
 
 export function shapeOf(catalog: Catalog, pieceId: string): ShapeDef | undefined {
@@ -102,6 +123,11 @@ export function isTriangleShape(shape: ShapeDef): boolean {
   return shape.parts.some((p) => p.corner);
 }
 
+/** Une forme fantôme est traversée par le laser. */
+export function isGhostShape(shape: { ghost?: boolean } | undefined | null): boolean {
+  return shape?.ghost === true;
+}
+
 export function shapeArea(shape: ShapeDef): number {
   return shape.parts.length;
 }
@@ -117,6 +143,7 @@ export function shapeError(shape: unknown): string | null {
   const s = shape as ShapeDef;
   if (!isText(s.id, LIMITS.maxId)) return 'Identifiant de forme invalide.';
   if (!isText(s.name, LIMITS.maxName)) return 'Nom de forme invalide (1 à 24 caractères).';
+  if (s.ghost !== undefined && typeof s.ghost !== 'boolean') return 'Indicateur fantôme invalide.';
   if (!Array.isArray(s.parts) || s.parts.length === 0) return 'La forme est vide.';
   if (s.parts.length > LIMITS.maxShapeParts) return `Forme trop grande (au plus ${LIMITS.maxShapeParts} cases).`;
   for (const p of s.parts) {
@@ -128,6 +155,7 @@ export function shapeError(shape: unknown): string | null {
   if (keys.size !== s.parts.length) return 'Deux parts occupent la même case.';
   if (partsSignature(normalizeParts(s.parts)) !== partsSignature(s.parts)) return 'Forme non normalisée.';
   if (!isConnected(s.parts)) return 'La forme doit être d’un seul tenant (les cases doivent se toucher par un côté plein).';
+  if (s.ghost === true && s.parts.some((p) => p.corner)) return 'Une forme fantôme n’a que des cases pleines : les diagonales n’ont pas de sens si le laser la traverse.';
   return null;
 }
 
@@ -186,6 +214,7 @@ export function pieceSetErrors(
     if (!e || typeof e !== 'object' || typeof e.shape !== 'string' || !shapeIds.has(e.shape)) return [...errors, 'Une pièce utilise une forme inconnue.'];
     if (typeof e.color !== 'string' || !colorIds.includes(e.color)) return [...errors, 'Une pièce utilise une couleur inconnue.'];
     if (!isInt(e.count) || e.count < 1 || e.count > LIMITS.maxCount) return [...errors, `Nombre d’exemplaires invalide (1 à ${LIMITS.maxCount}).`];
+    if (e.armored !== undefined && typeof e.armored !== 'boolean') return [...errors, 'Indicateur de blindage invalide.'];
     const line = `${e.shape}.${e.color}`;
     if (lines.has(line)) return [...errors, 'La même forme apparaît deux fois avec la même couleur : augmentez plutôt le nombre d’exemplaires.'];
     lines.add(line);
@@ -215,8 +244,9 @@ export function hashString(text: string): string {
 
 /** Forme canonique d'un jeu (seules la géométrie et les couleurs comptent, pas les noms). */
 export function canonicalSet(set: PieceSet): string {
-  const shapes = [...set.shapes].map((s) => ({ id: s.id, parts: partsSignature(s.parts) })).sort((a, b) => (a.id < b.id ? -1 : 1));
-  const entries = [...set.entries].map((e) => `${e.shape}.${e.color}.${e.count}`).sort();
+  const shapes = [...set.shapes].map((s) => (s.ghost === true ? { id: s.id, parts: partsSignature(s.parts), ghost: true } : { id: s.id, parts: partsSignature(s.parts) })).sort((a, b) => (a.id < b.id ? -1 : 1));
+  // Le blindage ne s'ajoute à l'empreinte que s'il est actif : un jeu sans blindage garde son empreinte d'avant.
+  const entries = [...set.entries].map((e) => `${e.shape}.${e.color}.${e.count}${e.armored === true ? '.blinde' : ''}`).sort();
   return JSON.stringify({ shapes, entries });
 }
 

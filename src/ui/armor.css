@@ -1,0 +1,8 @@
+/* Pièces blindées : interrupteur de l'éditeur de jeux. (Le dessin du blindage est en attributs SVG, dans boardView.ts.) */
+.armor-toggle {
+  padding: 2px 0;
+  align-items: center;
+}
+.armor-toggle small {
+  font-size: 0.78rem;
+}

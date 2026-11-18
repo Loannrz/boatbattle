@@ -5,7 +5,7 @@
 
 import { RULES, type Rules } from '../config/rules';
 import { GRID_SIZE, cellKey, inBounds, rotateParts, rotationCount, type Cell, type Corner, type Part, type Rotation } from './geometry';
-import { pieceDef, type Catalog } from './pieces';
+import { isGhostShape, pieceDef, type Catalog } from './pieces';
 
 /** Une pièce posée : `r`,`c` = case en haut à gauche de la forme après rotation. */
 export interface Placement {
@@ -20,6 +20,8 @@ export interface Occupant {
   pieceId: string;
   /** Défini seulement pour une demi-case triangulaire. */
   corner?: Corner;
+  /** Pièce de forme fantôme : le laser la traverse (mais elle occupe bien la case). */
+  ghost?: true;
 }
 
 export type Grid = (Occupant | null)[][];
@@ -138,8 +140,13 @@ export function buildGrid(placements: readonly Placement[], catalog: Catalog, re
   const grid: Grid = Array.from({ length: size }, () => Array<Occupant | null>(size).fill(null));
   for (const p of placements) {
     if (removed.has(p.pieceId)) continue;
+    const def = pieceDef(p.pieceId, catalog);
+    const ghost = !!def && isGhostShape(catalog.shapes[def.shape]);
     for (const part of placementParts(p, catalog)) {
-      if (inBounds(part, size)) grid[part.r][part.c] = part.corner ? { pieceId: p.pieceId, corner: part.corner } : { pieceId: p.pieceId };
+      if (!inBounds(part, size)) continue;
+      const occ: Occupant = part.corner ? { pieceId: p.pieceId, corner: part.corner } : { pieceId: p.pieceId };
+      if (ghost) occ.ghost = true;
+      grid[part.r][part.c] = occ;
     }
   }
   return grid;

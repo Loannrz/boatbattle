@@ -2,7 +2,10 @@ import { setStats } from '../../engine';
 import { h, icon, modal } from '../dom';
 import { ICONS } from '../icons';
 import { activeSet } from '../library';
+import { loadHistory } from '../../game/history';
+import { store } from '../storage';
 import { claimRuleText } from './game';
+import { tutorialBanner, tutorialEntry } from './tutorial';
 import type { App } from '../app';
 
 export function rulesContent(): HTMLElement {
@@ -26,6 +29,7 @@ export function rulesContent(): HTMLElement {
 
 export function renderHome(app: App): HTMLElement {
   const resume = app.savedGameSummary();
+  const historyCount = loadHistory(store).games.length;
   const set = activeSet();
   const stats = setStats(set);
   const nameInput = h('input', {
@@ -53,6 +57,7 @@ export function renderHome(app: App): HTMLElement {
       h('p', { class: 'tagline' }, 'Bataille navale aux lasers et miroirs'),
     ),
     h('label', { class: 'field' }, h('span', null, 'Ton prénom'), nameInput),
+    tutorialBanner(app),
     resume ? big('Reprendre la partie', resume, ICONS.play, () => app.resume(), 'primary') : null,
     h('h2', { class: 'section-title' }, 'Plusieurs téléphones (2 à 4 joueurs)'),
     big('Créer une partie', `Jusqu’à 4 joueurs · jeu « ${set.name} » (${stats.pieces} pièces)`, ICONS.link, () => app.startOnline('host'), resume ? 'secondary' : 'primary'),
@@ -60,8 +65,15 @@ export function renderHome(app: App): HTMLElement {
     h('h2', { class: 'section-title' }, 'Un seul téléphone'),
     big('Se passer le téléphone', 'Deux joueurs, chacun son tour', ICONS.users, () => app.startLocal()),
     big('S’entraîner contre un robot', 'Le robot tire au hasard', ICONS.robot, () => app.startBot()),
+    h('h2', { class: 'section-title' }, 'Défi du jour'),
+    big('Puzzle du jour', 'Une grille cachée par jour, la même pour tout le monde', ICONS.laser, () => app.openPuzzle()),
+    h('h2', { class: 'section-title' }, 'Historique'),
+    big('Mes parties', historyCount === 0 ? 'Aucune partie terminée pour l’instant' : `${historyCount} partie${historyCount > 1 ? 's' : ''} terminée${historyCount > 1 ? 's' : ''} · à revoir coup par coup`, ICONS.eye, () => app.openHistory()),
+    ...tutorialEntry(app),
     h('h2', { class: 'section-title' }, 'Pièces'),
     big('Réglages des pièces', `Jeu actuel : ${set.name} · créer des jeux et des formes`, ICONS.shapes, () => app.openSettings()),
+    h('h2', { class: 'section-title' }, 'Outils'),
+    h('button', { class: 'btn btn-ghost', onclick: () => app.startSandbox() }, icon(ICONS.wand), 'Mode test · essayer les règles et les sorts'),
     h('button', { class: 'btn btn-ghost', onclick: () => modal('Règles du jeu', rulesContent(), [{ label: 'Compris', value: 'ok', kind: 'primary' }]) }, icon(ICONS.book), 'Règles du jeu'),
     h('p', { class: 'footnote' }, 'Aucun compte, aucun serveur : les téléphones se parlent directement (chaque invité est relié à l’hôte, qui relaie). Le placement de tes pièces ne quitte jamais ton téléphone.'),
   );

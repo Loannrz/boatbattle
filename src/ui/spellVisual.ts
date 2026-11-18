@@ -4,6 +4,7 @@ import { COLORS } from '../config/pieces';
 import {
   centerCells,
   diagCells,
+  frontCell,
   halfCells,
   ringCells,
   spellDef,
@@ -13,9 +14,11 @@ import {
 } from '../engine';
 import type { PlayerSession, TurnEntry } from '../game/session';
 import type { Overlay } from './boardView';
+import { pieceColorCss } from './themes';
 import { spellName } from './spellText';
 
-const hex = (c: string | undefined | null) => (c ? COLORS[c]?.hex : undefined);
+/** Aplat d'une couleur de pièce (variable du thème, couleur d'origine en secours). */
+const hex = (c: string | undefined | null) => (c && COLORS[c] ? pieceColorCss(c, COLORS[c].hex) : undefined);
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 const middle = <T,>(a: T[]): T => a[Math.floor(a.length / 2)];
 
@@ -75,7 +78,7 @@ export function spellOverlays(e: TurnEntry, selfSpell?: string): Overlay[] {
     case 'rafale':
       return (a.edges ?? []).map(edgeBand);
     case 'shuffle':
-      return [{ kind: 'glyph', text: '⇄' }, { kind: 'caption', text: 'Grille mélangée : carnet remis à zéro' }];
+      return [{ kind: 'glyph', text: '⇄' }, { kind: 'caption', text: a.count ? `${plural(a.count, 'pièce déplacée', 'pièces déplacées')}, carnet conservé` : 'Pièces déplacées, carnet conservé' }];
     case 'revive':
       return [{ kind: 'cells', tone: 'empty', cells: (a.cells ?? []).map((x) => ({ r: x.r, c: x.c })) }, { kind: 'caption', text: 'Ressuscitée ailleurs, en secret' }];
     case 'spy':
@@ -88,6 +91,8 @@ export function spellOverlays(e: TurnEntry, selfSpell?: string): Overlay[] {
       return [{ kind: 'caption', text: 'Silence' }];
     case 'freeze':
       return [{ kind: 'glyph', text: '❄' }, { kind: 'caption', text: 'Gel : la cible saute un tour' }];
+    case 'front':
+      return [{ kind: 'glyph', text: '⇥' }, { kind: 'caption', text: 'Tir de face armé' }];
     case 'addpiece':
       return [{ kind: 'caption', text: r.piece ? 'Une pièce de plus' : 'Renfort refusé' }];
     case 'self':
@@ -111,15 +116,25 @@ export function spellOverlays(e: TurnEntry, selfSpell?: string): Overlay[] {
   }
 }
 
+/** Ce qu'un Tir de face montre sur la grille : la case où il s'est arrêté, ou la ligne vide. */
+export function shotOverlays(e: TurnEntry): Overlay[] {
+  const a = e.action;
+  const r = e.result;
+  if (a.kind !== 'shot' || r.kind !== 'shot' || r.front === undefined) return [];
+  if (!r.front) return [{ kind: 'band', axis: a.edge.side === 'top' || a.edge.side === 'bottom' ? 'col' : 'row', index: a.edge.index, text: 'rien' }];
+  const cell = frontCell(a.edge, r.front.dist);
+  return [{ kind: 'cells', tone: 'found', cells: [{ ...cell, fill: hex(r.front.color) }] }, { kind: 'caption', text: `Arrêté à ${plural(r.front.dist, 'case', 'cases')}` }];
+}
+
 /** Effets de sorts qui attendent mon prochain tir reçu (ou mon prochain tour). */
 export function activeEffects(session: PlayerSession): string[] {
   const { fx, silenced } = session.state;
   const out: string[] = [];
-  if (fx.fog) out.push('Brume : le prochain tir ne révélera aucune couleur');
+  if (fx.fog) out.push('Brume : le prochain tir traversera ta grille comme si elle était vide');
   if (fx.decoy) out.push('Leurre : le prochain tir annoncera une fausse couleur');
-  if (fx.mirage) out.push('Mirage : le prochain tir traversera ta grille');
   if (fx.camouflage) out.push('Camouflage : la prochaine déclaration sera refusée');
   if (silenced) out.push('Silence : pas de sort à ton prochain tour');
+  if (session.frontArmed) out.push('Tir de face armé : ton prochain tir s’arrête sur la première pièce (perdu si tu lances un autre sort ou déclares)');
   return out;
 }
 
@@ -176,6 +191,8 @@ export function demoOverlays(id: string): Overlay[] {
       return [{ kind: 'glyph', text: 'Zz' }];
     case 'freeze':
       return [{ kind: 'glyph', text: '❄' }, { kind: 'caption', text: 'la cible saute un tour' }];
+    case 'front':
+      return [{ kind: 'band', axis: 'col', index: 3 }, { kind: 'cells', tone: 'found', cells: [found(4, 3, '#d94f4f')] }, { kind: 'caption', text: 's’arrête à 5 cases' }];
     case 'addpiece':
       return [{ kind: 'cells', tone: 'found', cells: [found(4, 4, '#6aa86a'), found(4, 5, '#6aa86a'), found(5, 4, '#6aa86a')] }, { kind: 'glyph', text: '+' }];
     case 'shuffle':
@@ -190,8 +207,6 @@ export function demoOverlays(id: string): Overlay[] {
       return [{ kind: 'glyph', text: '≈' }];
     case 'decoy':
       return [{ kind: 'glyph', text: '?' }];
-    case 'mirage':
-      return [{ kind: 'glyph', text: '∅' }];
     case 'camouflage':
       return [{ kind: 'glyph', text: '✕' }];
     case 'draw':

@@ -19,6 +19,7 @@ import { MAX_PLAYERS, type PlayerIndex } from '../engine/turns';
 import type { Message } from '../game/protocol';
 import { isPlayer } from '../game/protocol';
 import type { Recipient, Transport } from '../game/transport';
+import { EMOTE_RECV_MS, EmoteLimiter, isEmoteId } from '../game/emotes';
 
 /** Lien brut entre deux appareils (WebRTC en pratique). */
 export interface RawLink {
@@ -65,6 +66,9 @@ export class HubHost implements Transport {
   onPeer: ((peer: PlayerIndex, up: boolean) => void) | null = null;
   /** Un invité vient d'être accepté (pour l'écran de salon). */
   onAdmitted: ((peer: PlayerIndex) => void) | null = null;
+
+  /** Anti-spam des réactions émojis : un par seconde et par invité (l'hôte ne relaie pas le reste). */
+  private emoteLimit = new EmoteLimiter(EMOTE_RECV_MS);
 
   constructor(private admit: Admit) {}
 
@@ -170,6 +174,7 @@ export class HubHost implements Transport {
     if (!m || m.t !== 'env' || !('msg' in m) || !isObj(m.msg)) return;
     const to = m.to;
     if (!(to === 'all' || isPlayer(to))) return;
+    if (m.msg.t === 'emote' && (!isEmoteId(m.msg.id) || !this.emoteLimit.allow(from))) return; // hors liste ou trop rapide : ni traité ni relayé
     if (to === 'all' || to === 0) this.onMessage?.(m.msg, from);
     if (to === 0) return;
     const relay = JSON.stringify({ t: 'env', from, msg: m.msg });

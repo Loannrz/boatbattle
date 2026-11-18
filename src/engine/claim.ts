@@ -9,6 +9,11 @@
  * une pièce de même couleur, même forme, occupant exactement ces cases.
  * Pour un triangle de côté 2 ou plus, les cases suffisent à fixer l'orientation ;
  * pour un petit triangle (1 case), l'orientation n'est pas exigée par défaut.
+ *
+ * Pièce BLINDÉE : il faut la déclarer juste deux fois. Si l'appelant fournit `broken`
+ * (les pièces dont le bouclier est déjà brisé), une déclaration juste sur une pièce blindée
+ * au bouclier intact ne la coule pas : elle brise le bouclier (`shield: true`). Sans `broken`,
+ * le blindage est ignoré (puzzle, tutoriel).
  */
 
 import { RULES, type Rules } from '../config/rules';
@@ -25,6 +30,8 @@ export interface Claim {
 export interface ClaimCheck {
   ok: boolean;
   pieceId?: string;
+  /** Pièce blindée touchée pour la première fois : bouclier brisé, pièce pas coulée. */
+  shield?: boolean;
 }
 
 function sameParts(actual: readonly Part[], claimed: readonly Part[], withCorners: boolean): boolean {
@@ -43,6 +50,7 @@ export function checkClaim(
   claim: Claim,
   catalog: Catalog,
   rules: Rules = RULES,
+  broken?: ReadonlySet<string>,
 ): ClaimCheck {
   if (!claim || !Array.isArray(claim.cells) || claim.cells.length === 0) return { ok: false };
   for (const p of placements) {
@@ -50,6 +58,7 @@ export function checkClaim(
     const def = pieceDef(p.pieceId, catalog);
     if (!def || def.color !== claim.color || def.shape !== claim.shape) continue;
     if (!sameParts(placementParts(p, catalog), claim.cells, rules.claimNeedsOrientation)) continue;
+    if (broken && def.armored === true && !broken.has(p.pieceId)) return { ok: true, pieceId: p.pieceId, shield: true };
     return { ok: true, pieceId: p.pieceId };
   }
   return { ok: false };

@@ -15,6 +15,23 @@
     <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <title>Boatbattle</title>
+    <script>
+      /* Thème enregistré, posé avant le premier affichage pour éviter tout flash.
+         Les couleurs ci-dessous doivent rester identiques à THEMES dans src/ui/themes.ts (un test le vérifie). */
+      (function () {
+        try {
+          var colors = { papier: '#F3EEE3', nuit: '#161B26', neon: '#090B16', ardoise: '#232B29', ocean: '#0A2238', contraste: '#FFFFFF' };
+          var dark = { nuit: 1, neon: 1, ardoise: 1, ocean: 1 };
+          var c = localStorage.getItem('bb.theme');
+          var id = 'papier';
+          if (c === 'auto') id = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'nuit' : 'papier';
+          else if (c && Object.prototype.hasOwnProperty.call(colors, c)) id = c;
+          document.documentElement.setAttribute('data-theme', id);
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', colors[id]);
+          document.querySelector('meta[name="color-scheme"]').setAttribute('content', dark[id] ? 'dark' : 'light');
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

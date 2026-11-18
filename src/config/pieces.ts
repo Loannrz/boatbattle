@@ -59,6 +59,9 @@ export const BUILTIN_SHAPES: ShapeDef[] = [
   { id: 'tri2', name: 'Triangle 2', parts: triangleParts(2) },
   { id: 'tri3', name: 'Triangle 3', parts: triangleParts(3) },
   { id: 'tri4', name: 'Triangle 4', parts: triangleParts(4) },
+  // Forme fantôme : le laser la traverse sans la toucher. Elle n'est dans aucun jeu prédéfini
+  // (pour ne pas changer les parties existantes) ; on l'ajoute à ses propres jeux.
+  { ...shape('fantome', 'Fantôme', [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [2, 0], [2, 1], [2, 2]]), ghost: true },
 ];
 
 const lib = (...ids: string[]) => BUILTIN_SHAPES.filter((s) => ids.includes(s.id));

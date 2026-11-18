@@ -6,11 +6,13 @@
 
 import { COLORS } from '../../config/pieces';
 import { RULES } from '../../config/rules';
+import { MODE_PARAMS, sunkBy } from '../../engine/modes';
 import {
   GRID_SIZE,
   cellKey,
   cellLabel,
   edgeLabel,
+  frontCell,
   pieceDef,
   placementParts,
   randomPlacement,
@@ -22,27 +24,35 @@ import {
   type Claim,
   type Edge,
   type Part,
+  type PieceDef,
   type Side,
 } from '../../engine';
-import type { GuessShape, NoteMark, PlayerSession, TurnEntry } from '../../game/session';
+import type { GuessShape, NoteMark, PlayerSession, ShieldInfo, TurnEntry } from '../../game/session';
 import type { PlayerIndex } from '../../game/protocol';
 import { createBoard, describePieces, edgeAt, type BoardPiece, type EdgeShade } from '../boardView';
 import { confirmBox, h, icon, modal, toast } from '../dom';
 import { ICONS } from '../icons';
+import { pieceColorCss } from '../themes';
 import { allSets, isBuiltinSet, setErrors } from '../library';
 import { createPieceEditor, pieceName } from '../pieceEditor';
 import { setDetails } from './settings';
 import { spellsTab } from './spells';
-import { describeSpell } from '../spellText';
-import { activeEffects, spellOverlays } from '../spellVisual';
+import { sandboxTab } from './sandbox';
+import { fogOrderText, modeBar, modeCard, shownTurns } from '../modeView';
+import { describeSpell, frontResultText, ghostNote } from '../spellText';
+import { activeEffects, shotOverlays, spellOverlays } from '../spellVisual';
+import { clockBadge, timeoutNote } from '../turnClockView';
+import { turnLimitLabel } from '../../game/turnClock';
 import { playerColor, type App, type GameCtx } from '../app';
+import { emoteButton } from '../emotes';
 
 // ---------- textes ----------
 
-export function claimRuleText(): string {
-  return RULES.correctClaimPassesTurn
+export function claimRuleText(armored = false): string {
+  const base = RULES.correctClaimPassesTurn
     ? 'Si c’est juste, la pièce est coulée et c’est ensuite au tour du joueur suivant. Si c’est faux, tu perds ton tour.'
     : 'Si c’est juste, la pièce est coulée et tu rejoues. Si c’est faux, tu perds ton tour.';
+  return armored ? `${base} Une pièce blindée doit être déclarée juste deux fois : la première brise son bouclier.` : base;
 }
 
 function claimText(c: Claim, catalog: Catalog | null): string {
@@ -50,15 +60,17 @@ function claimText(c: Claim, catalog: Catalog | null): string {
   return `${shape} ${(COLORS[c.color]?.name ?? c.color).toLowerCase()} en ${c.cells.map(cellLabel).join(', ')}`;
 }
 
-function colorChips(colors: string[]): HTMLElement {
-  if (colors.length === 0) return h('span', { class: 'muted' }, 'rien touché');
+function colorChips(colors: string[], ghosts?: number): HTMLElement {
+  const ghost = ghosts ? h('span', { class: 'chip chip-phantom' }, h('span', { class: 'chip-dot chip-dot-phantom' }, '?'), ghostNote(ghosts)) : null;
+  if (colors.length === 0 && !ghost) return h('span', { class: 'muted' }, 'rien touché');
   return h(
     'span',
     { class: 'chips' },
     ...colors.map((c) => {
       const col = COLORS[c];
-      return h('span', { class: 'chip' }, h('span', { class: 'chip-dot', style: { background: col?.hex ?? '#888' } }, col?.letter ?? '?'), col?.name ?? c);
+      return h('span', { class: 'chip' }, h('span', { class: 'chip-dot', style: { background: pieceColorCss(c, col?.hex) } }, col?.letter ?? '?'), col?.name ?? c);
     }),
+    ghost,
   );
 }
 
@@ -77,10 +89,30 @@ export function playerChip(session: PlayerSession, i: PlayerIndex, opts: { name?
   );
 }
 
-function turnSummary(e: TurnEntry, catalog: Catalog | null, session: PlayerSession): HTMLElement {
+export function turnSummary(e: TurnEntry, catalog: Catalog | null, session: PlayerSession): HTMLElement {
+  if (e.action.kind === 'pass') {
+    if (session.state.sandbox) return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-muted' }, 'Passe'), ' ', `${session.nameOf(e.by)} passe son tour (mode test)`);
+    return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-bad' }, 'Temps écoulé'), ' ', `${session.nameOf(e.by)} a pris trop de temps`);
+  }
   if (e.action.kind === 'spell') {
     const self = e.by === session.state.me ? session.state.selfLog[String(e.n)] : undefined;
     return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Sort'), ' ', describeSpell(e, catalog, self, (i) => session.nameOf(i)));
+  }
+  if (e.action.kind === 'shot' && e.result.kind === 'shot' && e.result.front !== undefined) {
+    // Tir de face : seulement la couleur et la distance (jamais le type de pièce ni la sortie)
+    const f = e.result.front;
+    const col = f ? COLORS[f.color] : null;
+    return h(
+      'span',
+      { class: 'turn-desc' },
+      h('span', { class: 'tag tag-spell' }, 'Tir de face'),
+      ' ',
+      h('strong', null, edgeLabel(e.action.edge)),
+      ' · ',
+      f
+        ? h('span', { class: 'chips' }, h('span', { class: 'chip' }, h('span', { class: 'chip-dot', style: { background: pieceColorCss(f.color, col?.hex) } }, col?.letter ?? '?'), `${col?.name ?? f.color} à ${f.dist} case${f.dist > 1 ? 's' : ''}`), e.result.ghosts ? h('span', { class: 'chip chip-phantom' }, h('span', { class: 'chip-dot chip-dot-phantom' }, '?'), ghostNote(e.result.ghosts)) : null)
+        : h('span', { class: 'muted' }, frontResultText(null, e.result.ghosts)),
+    );
   }
   if (e.action.kind === 'shot' && e.result.kind === 'shot') {
     const same = sameEdge(e.action.edge, e.result.exit);
@@ -91,7 +123,7 @@ function turnSummary(e: TurnEntry, catalog: Catalog | null, session: PlayerSessi
       ' → ',
       same ? h('span', null, 'revient au départ') : h('span', null, 'ressort en ', h('strong', null, edgeLabel(e.result.exit))),
       ' · ',
-      colorChips(e.result.colors),
+      colorChips(e.result.colors, e.result.ghosts),
     );
   }
   if (e.action.kind === 'claim' && e.result.kind === 'claim') {
@@ -101,7 +133,11 @@ function turnSummary(e: TurnEntry, catalog: Catalog | null, session: PlayerSessi
       'Déclare ',
       h('strong', null, claimText(e.action.claim, catalog)),
       ' · ',
-      e.result.ok ? h('span', { class: 'tag tag-ok' }, e.result.eliminated ? 'coulée, éliminé !' : 'coulée') : h('span', { class: 'tag tag-bad' }, 'ratée'),
+      e.result.ok
+        ? e.result.shield
+          ? h('span', { class: 'tag tag-ok' }, 'Bouclier touché')
+          : h('span', { class: 'tag tag-ok' }, e.result.eliminated ? 'coulée, éliminé !' : 'coulée')
+        : h('span', { class: 'tag tag-bad' }, 'ratée'),
     );
   }
   return h('span', null, '?');
@@ -118,30 +154,40 @@ function historyList(entries: TurnEntry[], session: PlayerSession, catalog: Cata
   return h(
     'ol',
     { class: 'history-list' },
-    ...entries.map((e) => h('li', { class: e.by === st.me ? 'mine' : e.target === st.me ? 'theirs at-me' : 'theirs' }, turnWho(e, session), turnSummary(e, catalog, session))),
+    ...shownTurns(session, entries).map(({ e, level }) => {
+      // Brouillard : élimination et sorts publics des autres, sans détail ni cible cachée
+      if (level === 'elim') return h('li', { class: 'theirs' }, h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-bad' }, 'Élimination'), ` ${session.nameOf(e.target)} est éliminé`));
+      if (level === 'order') return h('li', { class: 'theirs' }, h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Sort'), ' ', fogOrderText(e, session)));
+      return h('li', { class: e.by === st.me ? 'mine' : e.target === st.me ? 'theirs at-me' : 'theirs' }, turnWho(e, session), turnSummary(e, catalog, session));
+    }),
   );
 }
 
+/** Retrouve la position (case de départ et rotation) d'une pièce du jeu qui correspond à une déclaration. */
+function placeClaim(c: Claim, def: PieceDef, catalog: Catalog): BoardPiece | null {
+  const shape = catalog.shapes[def.shape];
+  if (!shape) return null;
+  const want = c.cells.map((x) => cellKey(x) + (x.corner ?? '')).sort().join('|');
+  const wantCells = c.cells.map(cellKey).sort().join('|');
+  const minR = Math.min(...c.cells.map((x) => x.r));
+  const minC = Math.min(...c.cells.map((x) => x.c));
+  for (let rot = 0; rot < 4; rot++) {
+    const parts = rotateParts(shape.parts, rot as 0 | 1 | 2 | 3).map((p) => ({ ...p, r: p.r + minR, c: p.c + minC }));
+    const got = parts.map((x) => cellKey(x) + (x.corner ?? '')).sort().join('|');
+    const gotCells = parts.map(cellKey).sort().join('|');
+    if (got === want || gotCells === wantCells) return { pieceId: def.id, r: minR, c: minC, rot: rot as 0 | 1 | 2 | 3, style: 'normal' };
+  }
+  return null;
+}
+
 /** Retrouve, pour chaque pièce coulée, une pièce du jeu et sa position. */
-function sunkAsPlacements(claims: Claim[], catalog: Catalog): { placements: BoardPiece[]; ids: Set<string> } {
+export function sunkAsPlacements(claims: Claim[], catalog: Catalog): { placements: BoardPiece[]; ids: Set<string> } {
   const ids = new Set<string>();
   const placements: BoardPiece[] = [];
   for (const c of claims) {
     const def = catalog.pieces.find((p) => p.color === c.color && p.shape === c.shape && !ids.has(p.id));
-    const shape = def && catalog.shapes[def.shape];
-    if (!def || !shape) continue;
-    const want = c.cells.map((x) => cellKey(x) + (x.corner ?? '')).sort().join('|');
-    const wantCells = c.cells.map(cellKey).sort().join('|');
-    const minR = Math.min(...c.cells.map((x) => x.r));
-    const minC = Math.min(...c.cells.map((x) => x.c));
-    let found: BoardPiece | null = null;
-    for (let rot = 0; rot < 4 && !found; rot++) {
-      const parts = rotateParts(shape.parts, rot as 0 | 1 | 2 | 3).map((p) => ({ ...p, r: p.r + minR, c: p.c + minC }));
-      const got = parts.map((x) => cellKey(x) + (x.corner ?? '')).sort().join('|');
-      const gotCells = parts.map(cellKey).sort().join('|');
-      if (got === want || (gotCells === wantCells && !found)) found = { pieceId: def.id, r: minR, c: minC, rot: rot as 0 | 1 | 2 | 3, style: 'normal' };
-    }
-    if (found) {
+    const found = def ? placeClaim(c, def, catalog) : null;
+    if (def && found) {
       ids.add(def.id);
       placements.push(found);
     }
@@ -149,14 +195,33 @@ function sunkAsPlacements(claims: Claim[], catalog: Catalog): { placements: Boar
   return { placements, ids };
 }
 
+/**
+ * Pièces blindées dont le bouclier est brisé : dessinées fissurées là où elles ont été déclarées
+ * (sauf si leur position n'est plus sûre après une Tempête : on garde alors seulement `ids`).
+ * `taken` = pièces déjà coulées, à ne pas reprendre.
+ */
+export function shieldAsPlacements(infos: ShieldInfo[], catalog: Catalog, taken: ReadonlySet<string>): { placements: BoardPiece[]; ids: Set<string> } {
+  const ids = new Set<string>();
+  const placements: BoardPiece[] = [];
+  for (const info of infos) {
+    const c = info.claim;
+    const def = catalog.pieces.find((p) => p.armored === true && p.color === c.color && p.shape === c.shape && !taken.has(p.id) && !ids.has(p.id));
+    if (!def) continue;
+    ids.add(def.id);
+    const found = info.stale ? null : placeClaim(c, def, catalog);
+    if (found) placements.push({ ...found, cracked: true });
+  }
+  return { placements, ids };
+}
+
 /** Tirs reçus par la grille de `owner` (simples ou multiples), par tour : entrée, sortie, tireur. */
-function shotsOn(session: PlayerSession, owner: PlayerIndex, onlyMine: boolean): { by: PlayerIndex; shots: { edge: Edge; exit: Edge }[] }[] {
-  const groups: { by: PlayerIndex; shots: { edge: Edge; exit: Edge }[] }[] = [];
-  const resetAt = session.notesResetAt(owner);
+function shotsOn(session: PlayerSession, owner: PlayerIndex, onlyMine: boolean): { by: PlayerIndex; shots: { edge: Edge; exit: Edge; dist?: number }[] }[] {
+  const groups: { by: PlayerIndex; shots: { edge: Edge; exit: Edge; dist?: number }[] }[] = [];
   for (const e of session.state.log) {
-    if (e.target !== owner || e.by === owner || e.n < resetAt) continue; // tirs d'avant un mélange de la grille : périmés
+    if (e.target !== owner || e.by === owner) continue;
     if (onlyMine && e.by !== session.state.me) continue;
-    if (e.action.kind === 'shot' && e.result.kind === 'shot') groups.push({ by: e.by, shots: [{ edge: e.action.edge, exit: e.result.exit }] });
+    if (session.gameMode === 'fog' && e.by !== session.state.me) continue; // Brouillard : seulement mes tirs
+    if (e.action.kind === 'shot' && e.result.kind === 'shot') groups.push({ by: e.by, shots: [{ edge: e.action.edge, exit: e.result.exit, dist: e.result.front?.dist }] });
     else if (e.action.kind === 'spell' && e.result.kind === 'spell' && e.result.shots && e.action.edges) {
       const edges = e.action.edges;
       groups.push({ by: e.by, shots: e.result.shots.map((sh, i) => ({ edge: edges[i], exit: sh.exit })).filter((x) => x.edge) });
@@ -173,7 +238,12 @@ function shotShades(session: PlayerSession, owner: PlayerIndex, onlyMine: boolea
   groups.forEach((g, i) => {
     const last = i === lastMineIdx;
     const color = multi && g.by !== session.state.me ? playerColor(g.by) : undefined;
-    for (const { edge, exit } of g.shots) {
+    for (const { edge, exit, dist } of g.shots) {
+      if (dist) {
+        // Tir de face qui a touché une pièce : une flèche avec la distance, pas de sortie
+        out.push({ edge, kind: last ? 'front-last' : 'front', dist, color });
+        continue;
+      }
       if (sameEdge(edge, exit)) {
         out.push({ edge, kind: last ? 'both-last' : 'in', color }, ...(last ? [] : [{ edge, kind: 'out' as const, color }]));
         continue;
@@ -231,6 +301,7 @@ export function topBar(app: App, ctx: GameCtx, session: PlayerSession): HTMLElem
       h('div', { class: 'players' }, ...players.map((i) => playerChip(session, i, { small: true, name: st.players.length <= 2 }))),
       h('div', { class: `turn ${session.isMyTurn && !st.pending ? 'turn-me' : ''}`, 'aria-live': 'polite' }, status),
     ),
+    emoteButton(session, online),
     online
       ? h(
           'button',
@@ -256,10 +327,14 @@ const ACTIVITY_TEXT: Record<string, { ic: string; text: string }> = {
 };
 
 function turnBanner(ctx: GameCtx, session: PlayerSession): HTMLElement {
-  const wrap = h('div', { class: 'turn-wrap' }, turnBannerText(session));
+  const text = turnBannerText(session);
+  const badge = clockBadge(session);
+  if (badge) text.append(badge);
+  const wrap = h('div', { class: 'turn-wrap' }, text, timeoutNote(session));
   const cur = session.attackerOf(session.state.log.length);
   const a = cur !== null && cur !== session.state.me ? session.activities[cur] : undefined;
-  const act = ctx.mode === 'online' && session.connected && a ? ACTIVITY_TEXT[a] : undefined;
+  const rawAct = ctx.mode === 'online' && session.connected && a ? ACTIVITY_TEXT[a] : undefined;
+  const act = rawAct && session.gameMode === 'fog' ? { ic: rawAct.ic, text: 'réfléchit' } : rawAct; // Brouillard : pas de détail sur ce que fait l'autre
   if (act && cur !== null) {
     wrap.append(
       h(
@@ -410,7 +485,8 @@ export function renderLobby(app: App, ctx: GameCtx, session: PlayerSession): HTM
             h('button', { class: 'btn btn-secondary', disabled: free <= 0, onclick: () => app.invite() }, icon(ICONS.plus), free > 0 ? 'Inviter un joueur' : 'Complet'),
           )
         : h('div', { class: 'waiting' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), h('p', null, 'L’hôte peut encore inviter d’autres joueurs…')),
-      h('p', { class: 'muted small' }, `Jeu de pièces : ${st.pieceSet?.name ?? st.proposedSet?.name ?? '…'}${st.spellCfg.enabled ? ' · sorts activés' : ''}.`),
+      modeCard(session),
+      h('p', { class: 'muted small' }, `Jeu de pièces : ${st.pieceSet?.name ?? st.proposedSet?.name ?? '…'}${st.spellCfg.enabled ? ' · sorts activés' : ''}${st.turnLimit ? ` · chrono ${turnLimitLabel(st.turnLimit)} par tour` : ''}.`),
     ),
     host
       ? h(
@@ -449,7 +525,9 @@ export function renderReview(app: App, ctx: GameCtx, session: PlayerSession): HT
       { class: 'tab-content' },
       h('h2', { class: 'screen-title' }, `Jeu proposé : ${set.name}`, h('span', { class: 'count' }, `${pieces} pièces · ${cells} cases`)),
       h('p', { class: 'muted small' }, `${session.nameOf(0)} propose de jouer avec ces pièces. Chacun aura les mêmes.`),
+      modeCard(session),
       h('div', { class: 'paper-card' }, setDetails(set)),
+      st.turnLimit ? h('p', { class: 'muted small' }, `Chrono par tour : ${turnLimitLabel(st.turnLimit)}. Si le temps est écoulé, le tour passe au joueur suivant.`) : null,
       refused ? h('p', { class: 'notice' }, 'Tu as refusé ce jeu. En attente d’une autre proposition…') : null,
     );
   }
@@ -496,6 +574,7 @@ export function renderPlacement(app: App, ctx: GameCtx, session: PlayerSession):
     { class: 'screen game' },
     topBar(app, ctx, session),
     offlineBanner(app, ctx, session),
+    modeBar(session),
     setStatusBanner(session),
     h(
       'main',
@@ -568,6 +647,7 @@ export function renderWaiting(app: App, ctx: GameCtx, session: PlayerSession): H
     { class: 'screen game' },
     topBar(app, ctx, session),
     offlineBanner(app, ctx, session),
+    modeBar(session),
     setStatusBanner(session),
     h(
       'main',
@@ -590,6 +670,7 @@ export function renderPlaying(app: App, ctx: GameCtx, session: PlayerSession): H
   if (tab === 'notes') content = notesTab(app, session);
   else if (tab === 'spells' && session.state.spellCfg.enabled) content = spellsTab(app, session);
   else if (tab === 'board') content = boardTab(app, session);
+  else if (tab === 'test' && ctx.sandbox) content = sandboxTab(app, ctx, session);
   else content = shootTab(app, ctx, session);
 
   const tabBtn = (id: typeof tab, label: string, ic: string, badge?: boolean) =>
@@ -605,6 +686,7 @@ export function renderPlaying(app: App, ctx: GameCtx, session: PlayerSession): H
     'div',
     { class: 'screen game' },
     topBar(app, ctx, session),
+    modeBar(session),
     turnBanner(ctx, session),
     offlineBanner(app, ctx, session),
     h('main', { class: 'scroll', id: 'game-scroll' }, content),
@@ -615,6 +697,7 @@ export function renderPlaying(app: App, ctx: GameCtx, session: PlayerSession): H
       tabBtn('notes', 'Carnet', ICONS.notes),
       session.state.spellCfg.enabled ? tabBtn('spells', 'Sorts', ICONS.wand, session.state.spells.length > 0 && session.isMyTurn && !session.state.pending) : null,
       tabBtn('board', 'Mon plateau', ICONS.board, app.ui.unseenIncoming),
+      ctx.sandbox ? tabBtn('test', 'Test', ICONS.settings) : null,
     ),
   );
 }
@@ -622,7 +705,8 @@ export function renderPlaying(app: App, ctx: GameCtx, session: PlayerSession): H
 /** Vignette d'une grille adverse (vue d'ensemble à 3 ou 4 joueurs). */
 function boardCard(app: App, session: PlayerSession, owner: PlayerIndex, mode: 'shoot' | 'notes'): HTMLElement {
   const cat = session.catalog!;
-  const sunk = sunkAsPlacements(session.sunkClaimsOf(owner), cat);
+  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(owner), cat);
+  const shield = shieldAsPlacements(session.visibleShieldClaimsOf(owner), cat, sunk.ids);
   const notes = session.notesFor(owner);
   const guesses: BoardPiece[] = mode === 'notes' ? notes.guesses.filter((g) => !sunk.ids.has(g.pieceId) && pieceDef(g.pieceId, cat)).map((g) => ({ ...g, style: 'guess' })) : [];
   const dead = !session.isAlive(owner);
@@ -632,12 +716,12 @@ function boardCard(app: App, session: PlayerSession, owner: PlayerIndex, mode: '
     gutter: 'labels',
     label: `Grille de ${session.nameOf(owner)}`,
     className: 'mini-board',
-    pieces: [...sunk.placements, ...guesses],
+    pieces: [...sunk.placements, ...shield.placements, ...guesses],
     marks: mode === 'notes' ? notes.marks : {},
     edgeShades: shotShades(session, owner, mode === 'notes'),
   });
   const total = session.piecesOf(owner).length;
-  const info = dead ? 'éliminé' : `${sunk.placements.length}/${total} coulée${sunk.placements.length > 1 ? 's' : ''}`;
+  const info = dead ? 'éliminé' : session.gameMode === 'fog' ? `${sunk.placements.length} coulée${sunk.placements.length > 1 ? 's' : ''} par toi` : `${sunk.placements.length}/${total} coulée${sunk.placements.length > 1 ? 's' : ''}`;
   return h(
     'button',
     {
@@ -664,6 +748,37 @@ function backToAll(app: App, session: PlayerSession, target: PlayerIndex): HTMLE
   );
 }
 
+/** Notes à poser après un Tir de face : la case touchée (occupée) et les cases d'avant (vides, sauf fantôme traversé). */
+function frontMarks(edge: Edge, front: { dist: number } | null, ghosts: number | undefined): Record<string, NoteMark> {
+  const out: Record<string, NoteMark> = {};
+  const emptyUpTo = front ? front.dist - 1 : GRID_SIZE;
+  if (!ghosts) for (let d = 1; d <= emptyUpTo; d++) out[cellKey(frontCell(edge, d))] = 'o';
+  if (front) out[cellKey(frontCell(edge, front.dist))] = 'x';
+  return out;
+}
+
+/** Bouton « Marquer dans le carnet » après mon Tir de face (la case est connue : ligne et distance depuis le bord). */
+function frontNoteButton(app: App, session: PlayerSession, e: TurnEntry): HTMLElement | null {
+  void app;
+  if (e.by !== session.state.me || e.action.kind !== 'shot' || e.result.kind !== 'shot' || e.result.front === undefined) return null;
+  const marks = frontMarks(e.action.edge, e.result.front, e.result.ghosts);
+  const notes = session.notesFor(e.target);
+  if (Object.keys(marks).length === 0 || Object.entries(marks).every(([k, v]) => notes.marks[k] === v)) return null;
+  const label = e.result.front ? `Marquer ${cellLabel(frontCell(e.action.edge, e.result.front.dist))} dans le carnet` : 'Marquer la ligne vide dans le carnet';
+  return h(
+    'button',
+    {
+      class: 'btn btn-secondary btn-sm',
+      onclick: () => {
+        session.setNotes(e.target, { ...notes, marks: { ...notes.marks, ...marks } });
+        toast('Carnet mis à jour', 'ok', 1600);
+      },
+    },
+    icon(ICONS.notes),
+    label,
+  );
+}
+
 function shootTab(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
   const st = session.state;
   const cat = session.catalog!;
@@ -678,7 +793,7 @@ function shootTab(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
         'div',
         { class: 'card card-busy' },
         h('span', { class: 'spinner', 'aria-hidden': 'true' }),
-        h('span', null, st.pending.action.kind === 'shot' ? `Tir ${edgeLabel(st.pending.action.edge)} envoyé à ${session.nameOf(st.pending.target)}, en attente du résultat…` : st.pending.action.kind === 'spell' ? `Sort lancé sur ${session.nameOf(st.pending.target)}, en attente du résultat…` : 'Déclaration envoyée, vérification…'),
+        h('span', null, st.pending.action.kind === 'shot' ? `${st.pending.action.front ? 'Tir de face' : 'Tir'} ${edgeLabel(st.pending.action.edge)} envoyé à ${session.nameOf(st.pending.target)}, en attente du résultat…` : st.pending.action.kind === 'spell' ? `Sort lancé sur ${session.nameOf(st.pending.target)}, en attente du résultat…` : 'Déclaration envoyée, vérification…'),
         ctx.mode === 'online' ? h('button', { class: 'btn btn-sm btn-ghost', onclick: () => session.resendPending() }, 'Renvoyer') : null,
       ),
     );
@@ -696,6 +811,30 @@ function shootTab(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
   const lastMine = [...st.log].reverse().find((e) => e.by === st.me);
   if (lastMine) parts.push(h('div', { class: 'card card-result' }, h('div', { class: 'card-label' }, multi && lastMine.target !== st.me ? `Ton dernier coup (sur ${session.nameOf(lastMine.target)})` : 'Ton dernier coup'), turnSummary(lastMine, cat, session)));
 
+  if (myTurn && session.frontArmed) {
+    parts.push(
+      h(
+        'div',
+        { class: 'card card-result card-front' },
+        h('div', { class: 'card-label' }, 'Tir de face armé'),
+        h('p', { class: 'small' }, 'Ton prochain tir s’arrête sur la première pièce rencontrée : tu apprends sa couleur et sa distance, rien d’autre. Si tu lances un autre sort ou si tu déclares une pièce, l’effet est perdu.'),
+      ),
+    );
+  }
+  const frontBtn = lastMine ? frontNoteButton(app, session, lastMine) : null;
+  if (frontBtn) parts.push(frontBtn);
+
+  if (myTurn && session.ammoOf() === 0) {
+    parts.push(
+      h(
+        'div',
+        { class: 'card card-wait' },
+        h('span', null, 'Plus de munitions. Tu peux déclarer une pièce, lancer un sort qui ne tire pas, ou passer.'),
+        h('button', { class: 'btn btn-secondary btn-sm', onclick: () => session.pass() }, 'Passer mon tour'),
+      ),
+    );
+  }
+
   if (multi && target === null) {
     const forced = session.forcedTarget;
     parts.push(h('p', { class: 'muted small' }, myTurn ? (forced !== null ? `Diversion : tu dois viser ${session.nameOf(forced)}. Touche sa grille.` : 'Touche la grille d’un adversaire pour l’agrandir et choisir ta cible.') : 'Toutes les grilles adverses, avec les tirs de tout le monde. Touche une grille pour l’agrandir.'));
@@ -705,7 +844,7 @@ function shootTab(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
   }
 
   const lastTheirs = [...st.log].reverse().find((e) => e.target === st.me && e.by !== st.me);
-  if (lastTheirs) {
+  if (lastTheirs && session.gameMode !== 'fog') {
     parts.push(
       h(
         'button',
@@ -729,27 +868,31 @@ function focusedShoot(app: App, ctx: GameCtx, session: PlayerSession, target: Pl
   const multi = session.playerCount > 2;
   const blocked = session.targetBlocked(target);
   const canAct = session.isMyTurn && !st.pending && !blocked;
-  const sunk = sunkAsPlacements(session.sunkClaimsOf(target), cat);
+  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(target), cat);
+  const shield = shieldAsPlacements(session.visibleShieldClaimsOf(target), cat, sunk.ids);
   const notes = session.notesFor(target);
   const guesses: BoardPiece[] = notes.guesses.filter((g) => !sunk.ids.has(g.pieceId)).map((g) => ({ ...g, style: 'guess' }));
   const selected = canAct ? app.ui.selectedEdge : null;
   const parts: (HTMLElement | null)[] = [];
 
   const fire = () => {
-    if (selected && session.shoot(selected, target)) app.setUi({ selectedEdge: null });
+    if (!selected) return;
+    if (session.ammoOf() === 0) toast('Plus de munitions : déclare une pièce, lance un sort qui ne tire pas, ou passe ton tour.', 'warn');
+    else if (session.shoot(selected, target)) app.setUi({ selectedEdge: null });
   };
 
   const lastOnThis = lastMine && lastMine.target === target && lastMine.action.kind === 'spell' ? lastMine : null;
+  const lastFront = lastMine && lastMine.target === target && lastMine.action.kind === 'shot' ? lastMine : null;
   const board = createBoard({
     catalog: cat,
     gutter: 'buttons',
     label: canAct ? `Grille de ${session.nameOf(target)} : touche un bord pour viser. Au clavier : flèches pour choisir, Entrée pour tirer.` : `Grille de ${session.nameOf(target)}`,
     className: 'target',
-    pieces: [...sunk.placements, ...guesses],
+    pieces: [...sunk.placements, ...shield.placements, ...guesses],
     marks: notes.marks,
     edgeShades: shotShades(session, target, false),
     selectedEdge: selected,
-    overlays: lastOnThis ? spellOverlays(lastOnThis, st.selfLog[String(lastOnThis.n)]) : [],
+    overlays: [...(lastOnThis ? spellOverlays(lastOnThis, st.selfLog[String(lastOnThis.n)]) : []), ...(lastFront ? shotOverlays(lastFront) : [])],
   });
   board.svg.setAttribute('tabindex', '0');
   board.svg.addEventListener('click', (e) => {
@@ -809,7 +952,7 @@ function focusedShoot(app: App, ctx: GameCtx, session: PlayerSession, target: Pl
           h('button', { class: 'icon-btn big', 'aria-label': 'Position précédente', onclick: () => app.setUi({ selectedEdge: stepEdge(selected, -1) }) }, icon(ICONS.chevronLeft)),
           h('div', { class: 'aim-label', 'aria-live': 'polite' }, selected ? edgeLabel(selected) : 'Choisis un bord'),
           h('button', { class: 'icon-btn big', 'aria-label': 'Position suivante', onclick: () => app.setUi({ selectedEdge: stepEdge(selected, 1) }) }, icon(ICONS.chevronRight)),
-          h('button', { class: 'btn btn-primary btn-fire', disabled: !selected, onclick: fire }, multi ? `Tirer sur ${session.nameOf(target)}` : 'Tirer'),
+          h('button', { class: 'btn btn-primary btn-fire', disabled: !selected, onclick: fire }, session.frontArmed ? (multi ? `Tir de face sur ${session.nameOf(target)}` : 'Tir de face') : multi ? `Tirer sur ${session.nameOf(target)}` : 'Tirer'),
         ),
       ),
       h('button', { class: 'btn btn-secondary', onclick: () => app.setUi({ tab: 'notes', tool: 'shapes', selectedPiece: null, target: multi ? target : null }) }, icon(ICONS.flag), 'Déclarer une pièce (au lieu de tirer)'),
@@ -834,7 +977,8 @@ function notesTab(app: App, session: PlayerSession): HTMLElement {
   }
   const notes = session.notesFor(target);
   const tool = app.ui.tool;
-  const sunk = sunkAsPlacements(session.sunkClaimsOf(target), cat);
+  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(target), cat);
+  const shield = shieldAsPlacements(session.visibleShieldClaimsOf(target), cat, sunk.ids);
   const guesses = notes.guesses.filter((g) => !sunk.ids.has(g.pieceId) && pieceDef(g.pieceId, cat));
   const canAct = session.isMyTurn && !st.pending && !session.targetBlocked(target);
   const setNotes = (n: typeof notes) => session.setNotes(target, n);
@@ -862,18 +1006,18 @@ function notesTab(app: App, session: PlayerSession): HTMLElement {
       catalog: cat,
       board: { gutter: 'labels', label: `Carnet sur ${session.nameOf(target)} : formes supposées`, marks: notes.marks, edgeShades: shotShades(session, target, true) },
       placements: guesses,
-      fixed: sunk.placements,
+      fixed: [...sunk.placements, ...shield.placements],
       editableStyle: 'guess',
       trayIds,
       trayTitle: `Pièces de ${session.nameOf(target)}`,
       selectedId: app.ui.selectedPiece,
       isValid: (ps) => {
-        const taken = new Set(sunk.placements.flatMap((p) => placementParts(p, cat).map(cellKey)));
+        // Une pièce coulée n'occupe plus sa place (le défenseur peut poser dessus) : seules deux formes supposées ne se chevauchent pas.
         const seen = new Set<string>();
         for (const p of ps)
           for (const c of placementParts(p, cat)) {
             const k = cellKey(c);
-            if (taken.has(k) || seen.has(k)) return false;
+            if (seen.has(k)) return false;
             seen.add(k);
           }
         return true;
@@ -893,7 +1037,7 @@ function notesTab(app: App, session: PlayerSession): HTMLElement {
       gutter: 'labels',
       label: `Carnet sur ${session.nameOf(target)} : touche une case pour la marquer`,
       className: 'notes-board',
-      pieces: [...sunk.placements, ...guesses.map((g) => ({ ...g, style: 'guess' as const }))],
+      pieces: [...sunk.placements, ...shield.placements, ...guesses.map((g) => ({ ...g, style: 'guess' as const }))],
       marks: notes.marks,
       edgeShades: shotShades(session, target, true),
     });
@@ -923,13 +1067,13 @@ function notesTab(app: App, session: PlayerSession): HTMLElement {
       'ul',
       { class: 'legend-list' },
       ...session.piecesOf(target).map((p) => {
-        const state = sunk.ids.has(p.id) ? 'coulée' : guesses.some((g) => g.pieceId === p.id) ? 'supposée' : '';
+        const state = sunk.ids.has(p.id) ? 'coulée' : shield.ids.has(p.id) ? 'bouclier brisé' : guesses.some((g) => g.pieceId === p.id) ? 'supposée' : p.armored ? 'blindée' : '';
         return h(
           'li',
           { class: state === 'coulée' ? 'is-sunk' : '' },
-          h('span', { class: 'swatch', style: { background: COLORS[p.color]?.hex } }, COLORS[p.color]?.letter ?? '?'),
+          h('span', { class: 'swatch', style: { background: pieceColorCss(p.color, COLORS[p.color]?.hex) } }, COLORS[p.color]?.letter ?? '?'),
           h('span', null, pieceName(p.id, cat)),
-          state ? h('span', { class: `tag ${state === 'coulée' ? 'tag-ok' : 'tag-muted'}` }, state) : null,
+          state ? h('span', { class: `tag ${state === 'coulée' || state === 'bouclier brisé' ? 'tag-ok' : 'tag-muted'}` }, state) : null,
         );
       }),
     ),
@@ -941,7 +1085,7 @@ function notesTab(app: App, session: PlayerSession): HTMLElement {
     multi ? backToAll(app, session, target) : null,
     toolbar,
     tool === 'shapes'
-      ? h('p', { class: 'muted small' }, canAct ? `Pose une forme supposée, sélectionne-la puis « Déclarer ». ${claimRuleText()}` : 'Pose les formes que tu soupçonnes. Tu pourras les déclarer à ton tour.')
+      ? h('p', { class: 'muted small' }, canAct ? `Pose une forme supposée, sélectionne-la puis « Déclarer ». ${claimRuleText(cat.pieces.some((p) => p.armored))}` : 'Pose les formes que tu soupçonnes. Tu pourras les déclarer à ton tour.')
       : h('p', { class: 'muted small' }, 'Touche une case pour la marquer. Dans la marge : point = entrée de tes tirs, rond = sortie (en rouge : ton dernier tir).'),
     boardEl,
     legend,
@@ -965,7 +1109,7 @@ async function declare(app: App, session: PlayerSession, g: GuessShape, target: 
   const cells: Part[] = placementParts(g, cat);
   const claim: Claim = { color: def.color, shape: def.shape, cells };
   const who = session.playerCount > 2 ? ` chez ${session.nameOf(target)}` : '';
-  const ok = await confirmBox('Déclarer cette pièce ?', `${claimText(claim, cat)}${who}. ${claimRuleText()}`, 'Déclarer');
+  const ok = await confirmBox('Déclarer cette pièce ?', `${claimText(claim, cat)}${who}. ${claimRuleText(def.armored === true)}`, 'Déclarer');
   if (!ok) return;
   if (session.claim(claim, target)) app.setUi({ selectedPiece: null, tab: 'shoot' });
   else toast(session.targetBlocked(target) ?? 'Impossible maintenant (ce n’est pas ton tour).', 'warn');
@@ -975,16 +1119,21 @@ function boardTab(app: App, session: PlayerSession): HTMLElement {
   const st = session.state;
   const cat = session.catalog!;
   const sunk = session.mySunk;
+  const broken = session.myShieldBroken;
   const received = st.log.filter((e) => e.target === st.me && e.by !== st.me);
   const viewN = app.ui.viewTurn ?? received[received.length - 1]?.n ?? null;
   const viewed = received.find((e) => e.n === viewN) ?? null;
 
-  const pieces: BoardPiece[] = st.placement.map((p) => ({ ...p, style: sunk.has(p.pieceId) ? 'sunk' : 'normal' }));
+  // Les pièces coulées sont dessinées d'abord : une pièce à flot posée dessus reste lisible.
+  const pieces: BoardPiece[] = [...st.placement]
+    .sort((a, b) => Number(sunk.has(b.pieceId)) - Number(sunk.has(a.pieceId)))
+    .map((p) => ({ ...p, style: sunk.has(p.pieceId) ? 'sunk' : 'normal', cracked: broken.has(p.pieceId) && !sunk.has(p.pieceId) }));
   const allPaths = viewed?.secret?.paths?.length ? viewed.secret.paths : viewed?.secret?.path?.length ? [viewed.secret.path] : [];
   const paths = allPaths.filter((p) => p.length).map((points) => ({ points }));
   const shades: EdgeShade[] = [];
   if (viewed && viewed.action.kind === 'shot' && viewed.result.kind === 'shot') {
-    if (sameEdge(viewed.action.edge, viewed.result.exit)) shades.push({ edge: viewed.action.edge, kind: 'both-last' });
+    if (viewed.result.front?.dist) shades.push({ edge: viewed.action.edge, kind: 'front-last', dist: viewed.result.front.dist });
+    else if (sameEdge(viewed.action.edge, viewed.result.exit)) shades.push({ edge: viewed.action.edge, kind: 'both-last' });
     else shades.push({ edge: viewed.action.edge, kind: 'in-last' }, { edge: viewed.result.exit, kind: 'out-last' });
   }
   if (viewed && viewed.action.kind === 'spell' && viewed.result.kind === 'spell' && viewed.result.shots && viewed.action.edges) {
@@ -1004,7 +1153,7 @@ function boardTab(app: App, session: PlayerSession): HTMLElement {
     pieces,
     paths,
     edgeShades: shades,
-    overlays: viewed ? spellOverlays(viewed) : [],
+    overlays: viewed ? [...spellOverlays(viewed), ...shotOverlays(viewed)] : [],
     marks: Object.fromEntries(claimCells.map((c) => [cellKey(c), '?' as NoteMark])),
   });
 
@@ -1016,7 +1165,7 @@ function boardTab(app: App, session: PlayerSession): HTMLElement {
     { class: 'tab-content' },
     h('h2', { class: 'screen-title' }, 'Mon plateau', h('span', { class: 'count' }, `${remaining}/${st.placement.length} pièces à flot`)),
     viewed
-      ? h('div', { class: 'card card-result' }, h('div', { class: 'card-label' }, `Coup reçu n°${received.indexOf(viewed) + 1}, de ${session.nameOf(viewed.by)}`), turnSummary(viewed, cat, session))
+      ? h('div', { class: 'card card-result' }, h('div', { class: 'card-label' }, `Coup reçu n°${received.indexOf(viewed) + 1}${session.gameMode === 'fog' ? '' : `, de ${session.nameOf(viewed.by)}`}`), turnSummary(viewed, cat, session))
       : h('p', { class: 'muted small' }, 'Tu n’as encore reçu aucun tir.'),
     effects.length ? h('div', { class: 'effects' }, ...effects.map((x) => h('div', { class: 'effect-chip' }, x))) : null,
     board.root,
@@ -1036,7 +1185,7 @@ function boardTab(app: App, session: PlayerSession): HTMLElement {
                   'button',
                   { class: 'history-btn', 'aria-pressed': e.n === viewN ? 'true' : 'false', onclick: () => app.setUi({ viewTurn: e.n }) },
                   h('span', { class: 'who' }, `n°${received.indexOf(e) + 1}`),
-                  multi ? playerChip(session, e.by, { name: false, small: true }) : null,
+                  multi && session.gameMode !== 'fog' ? playerChip(session, e.by, { name: false, small: true }) : null,
                   turnSummary(e, cat, session),
                 ),
               ),
@@ -1059,11 +1208,18 @@ export function renderOver(app: App, ctx: GameCtx, session: PlayerSession): HTML
   const shots = mine.filter((e) => e.action.kind === 'shot').length;
   const claimsOk = mine.filter((e) => e.result.kind === 'claim' && e.result.ok).length;
   const claimsBad = mine.filter((e) => e.result.kind === 'claim' && !e.result.ok).length;
-  const board = createBoard({ catalog: cat, gutter: 'labels', label: 'Mon plateau', pieces: st.placement.map((p) => ({ ...p, style: session.mySunk.has(p.pieceId) ? 'sunk' : 'normal' })) });
+  const board = createBoard({ catalog: cat, gutter: 'labels', label: 'Mon plateau', pieces: st.placement.map((p) => ({ ...p, style: session.mySunk.has(p.pieceId) ? 'sunk' : 'normal', cracked: session.myShieldBroken.has(p.pieceId) && !session.mySunk.has(p.pieceId) })) });
   const winnerName = ctx.mode === 'local' || multi ? session.nameOf(winner) : null;
   const ranking = session.ranking;
   const hostHere = ctx.mode !== 'online' || st.me === 0;
-  const subtitle = multi
+  const reason = session.outcome.reason;
+  const scored = reason === 'race' || reason === 'ammo';
+  const who = won ? 'Tu as' : `${session.nameOf(winner)} a`;
+  const subtitle = reason === 'race'
+    ? `${who} coulé ${MODE_PARAMS.raceTarget} pièces en premier.`
+    : reason === 'ammo'
+      ? `Plus aucune munition : ${who} coulé le plus de pièces (${sunkBy(st.log, winner)}).`
+      : multi
     ? won
       ? 'Tu es le dernier à flot.'
       : `${session.nameOf(winner)} est le dernier à flot.`
@@ -1082,13 +1238,14 @@ export function renderOver(app: App, ctx: GameCtx, session: PlayerSession): HTML
         h('h1', null, winnerName && !won ? `${winnerName} gagne` : won ? 'Victoire' : 'Défaite'),
         h('p', null, subtitle),
       ),
-      multi
+      modeBar(session),
+      multi || scored
         ? h(
             'ol',
             { class: 'ranking' },
             ...ranking.map((i, k) => {
               const t = session.eliminatedTurn(i);
-              return h('li', { class: i === st.me ? 'is-me' : '' }, h('span', { class: 'rank' }, `${k + 1}.`), playerChip(session, i), h('span', { class: 'grow' }), h('span', { class: 'muted small' }, t === null ? 'vainqueur' : `éliminé au coup ${t + 1}`));
+              return h('li', { class: i === st.me ? 'is-me' : '' }, h('span', { class: 'rank' }, `${k + 1}.`), playerChip(session, i), h('span', { class: 'grow' }), h('span', { class: 'muted small' }, scored ? `${sunkBy(st.log, i)} coulée${sunkBy(st.log, i) > 1 ? 's' : ''}${t === null ? '' : ` · éliminé au coup ${t + 1}`}` : t === null ? 'vainqueur' : `éliminé au coup ${t + 1}`));
             }),
           )
         : null,
@@ -1102,6 +1259,7 @@ export function renderOver(app: App, ctx: GameCtx, session: PlayerSession): HTML
       ),
       h('h3', null, ctx.mode === 'local' ? `Plateau de ${st.myName}` : 'Mon plateau'),
       board.root,
+      ctx.sandbox ? null : h('button', { class: 'btn btn-secondary', onclick: () => app.reviewCurrent() }, icon(ICONS.eye), 'Revoir la partie'),
       ctx.mode === 'online' && hostHere && multi
         ? h('button', { class: 'btn btn-ghost', onclick: () => app.rematch(true) }, icon(ICONS.users), 'Revanche en changeant les joueurs (retour au salon)')
         : null,

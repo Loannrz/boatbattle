@@ -117,7 +117,7 @@ describe('multijoueur : salon, rotation et visibilité', () => {
     expect(a.publicLogFor(1)[0].action).toMatchObject({ spell: 'radar' });
   });
 
-  it('un sort secret ne dit rien à personne ; un sort public sur sa grille (Tempête) est vu de tous et remet les carnets à zéro', async () => {
+  it('un sort secret ne dit rien à personne ; un sort public sur sa grille (Tempête) est vu de tous et laisse les carnets intacts', async () => {
     const { sessions: [a, b, c] } = await game(3);
     a.state.spells.push('fog');
     expect(a.cast('fog')).toBe(true);
@@ -131,12 +131,37 @@ describe('multijoueur : salon, rotation et visibilité', () => {
     b.state.spells.push('shuffle');
     expect(b.cast('shuffle')).toBe(true);
     await flush();
-    expect(a.state.log[1].action).toEqual({ kind: 'spell', spell: 'shuffle' });
-    expect(c.state.log[1].action).toEqual({ kind: 'spell', spell: 'shuffle' });
-    expect(a.notesFor(1).marks).toEqual({});
-    expect(c.notesFor(1).marks).toEqual({});
-    expect(a.notesFor(2).marks).toEqual({ '2,2': 'x' }); // le carnet sur Cy n'est pas touché
+    expect(a.state.log[1].action).toEqual({ kind: 'spell', spell: 'shuffle', count: 3 });
+    expect(c.state.log[1].action).toEqual({ kind: 'spell', spell: 'shuffle', count: 3 });
+    expect(a.notesFor(1).marks).toEqual({ '0,0': 'x' });
+    expect(c.notesFor(1).marks).toEqual({ '1,1': '?' });
+    expect(a.notesFor(2).marks).toEqual({ '2,2': 'x' });
     expect(c.isMyTurn).toBe(true);
+  });
+
+  it('Tempête à trois : la partie reste cohérente, les pièces coulées de Bo restent comptées chez Ana et Cy', async () => {
+    const { sessions: [a, b, c] } = await game(3);
+    const x = b.state.placement[0];
+    const xDef = cat.pieces.find((d) => d.id === x.pieceId)!;
+    a.claim({ color: xDef.color, shape: xDef.shape, cells: placementParts(x, cat) });
+    await flush();
+    expect(b.mySunk.has(x.pieceId)).toBe(true);
+    expect(a.sunkClaimsOf(1).length).toBe(1);
+    expect(c.sunkClaimsOf(1).length).toBe(1);
+    const before = b.state.placement.map((p) => ({ ...p }));
+    b.state.spells.push('shuffle');
+    expect(b.isMyTurn).toBe(true);
+    expect(b.cast('shuffle')).toBe(true);
+    await flush();
+    const changed = b.state.placement.filter((p, i) => JSON.stringify(p) !== JSON.stringify(before[i]));
+    expect(changed.length).toBeLessThanOrEqual(3);
+    expect(changed.some((p) => p.pieceId === x.pieceId)).toBe(false); // la coulée n'a pas bougé
+    expect(b.mySunk.has(x.pieceId)).toBe(true);
+    expect(validatePlacement(b.alivePlacement(), b.catalog!).length).toBe(0);
+    expect(a.sunkClaimsOf(1).length).toBe(1);
+    expect(c.sunkClaimsOf(1).length).toBe(1);
+    expect(c.isMyTurn).toBe(true);
+    expect(a.state.log.length).toBe(c.state.log.length);
   });
 
   it('Renfort à trois : la pièce ajoutée apparaît chez tous les adversaires, sur la bonne grille', async () => {

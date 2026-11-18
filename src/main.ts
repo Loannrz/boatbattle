@@ -1,9 +1,15 @@
 import '@fontsource/newsreader/latin-400.css';
 import '@fontsource/newsreader/latin-600.css';
+import './ui/themes.css';
 import './styles.css';
 import { App } from './ui/app';
 import { installPatternDefs } from './ui/boardView';
 import { h } from './ui/dom';
+import { themeChoice } from './ui/storage';
+import { applyTheme } from './ui/themes';
+
+// Thème enregistré : appliqué avant le premier affichage (le script de index.html l'a déjà posé, ici on le confirme).
+applyTheme(themeChoice());
 
 installPatternDefs();
 

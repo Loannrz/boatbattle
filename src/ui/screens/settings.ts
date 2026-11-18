@@ -3,11 +3,18 @@
  * éditeur de formes. Écran autonome (gère sa propre navigation interne).
  */
 
+import '../armor.css';
 import { COLORS, COLOR_IDS } from '../../config/pieces';
 import { CORNERS, SPELLS, normalizeParts, rotateParts, setStats, shapeError, type Corner, type Part, type PieceSet, type ShapeDef } from '../../engine';
 import { partsThumb } from '../boardView';
+import type { GameModeId } from '../../engine/modes';
+import { modeSheet, modesSection } from './modes';
 import { confirmBox, h, icon, modal, s, toast } from '../dom';
 import { ICONS } from '../icons';
+import { themeSection } from '../themeView';
+import { pieceColorCss } from '../themes';
+import { TURN_LIMITS, turnLimitLabel } from '../../game/turnClock';
+import { emotesEnabled, saveEmotesEnabled, saveTurnLimit, turnLimit } from '../storage';
 import {
   activeSetId,
   allSets,
@@ -26,7 +33,7 @@ import {
   uid,
 } from '../library';
 
-type View = { kind: 'home' } | { kind: 'set'; id: string } | { kind: 'shape'; id: string | null; back: View };
+type View = { kind: 'home' } | { kind: 'mode'; id: GameModeId } | { kind: 'set'; id: string } | { kind: 'shape'; id: string | null; back: View };
 
 const CORNER_LABEL: Record<Corner, string> = { SW: 'Demi-case, angle en bas à gauche', NW: 'Demi-case, angle en haut à gauche', NE: 'Demi-case, angle en haut à droite', SE: 'Demi-case, angle en bas à droite' };
 const EDITOR_SIZE = 5;
@@ -43,7 +50,7 @@ function setPreview(set: PieceSet): HTMLElement {
     ...set.entries.flatMap((e) => {
       const shape = set.shapes.find((x) => x.id === e.shape);
       if (!shape) return [];
-      const t = partsThumb(shape.parts, e.color, 9);
+      const t = partsThumb(shape.parts, e.color, 9, shape.ghost === true, e.armored === true);
       return [e.count > 1 ? h('span', { class: 'thumb-count' }, t, h('small', null, `×${e.count}`)) : t];
     }),
   );
@@ -59,8 +66,8 @@ export function setDetails(set: PieceSet): HTMLElement {
       return h(
         'li',
         null,
-        h('span', { class: 'thumb-box' }, shape ? partsThumb(shape.parts, e.color, 11) : ''),
-        h('span', null, `${shape?.name ?? e.shape} ${COLORS[e.color]?.name.toLowerCase() ?? e.color}`),
+        h('span', { class: 'thumb-box' }, shape ? partsThumb(shape.parts, e.color, 11, shape.ghost === true, e.armored === true) : ''),
+        h('span', null, `${shape?.name ?? e.shape} ${COLORS[e.color]?.name.toLowerCase() ?? e.color}`, e.armored === true ? h('span', { class: 'tag tag-muted' }, 'blindée') : null),
         h('span', { class: 'muted' }, `×${e.count}`),
       );
     }),
@@ -82,6 +89,7 @@ export function renderSettings(onBack: () => void): HTMLElement {
 
   function render() {
     if (view.kind === 'home') root.replaceChildren(header('Réglages', onBack), homeView());
+    else if (view.kind === 'mode') root.replaceChildren(header('Mode de jeu', () => go({ kind: 'home' })), modeSheet(view.id, () => go({ kind: 'home' })));
     else if (view.kind === 'set') root.replaceChildren(header('Jeu de pièces', () => go({ kind: 'home' })), setView(view.id));
     else {
       const back = view.back;
@@ -140,6 +148,63 @@ export function renderSettings(onBack: () => void): HTMLElement {
     );
   }
 
+  // ---------- chrono par tour ----------
+  function turnLimitSection(): HTMLElement {
+    const current = turnLimit();
+    return h(
+      'section',
+      { class: 'paper-card turn-limit-settings' },
+      h('h2', { class: 'section-title' }, 'Chrono par tour'),
+      h('p', { class: 'muted small' }, 'Si le temps est écoulé, le tour passe au joueur suivant sans action. Seul le téléphone qui crée la partie décide : les autres suivent son réglage. Contre le robot, seul ton tour est chronométré.'),
+      h(
+        'label',
+        { class: 'field' },
+        h('span', null, 'Chrono par tour'),
+        h(
+          'select',
+          {
+            class: 'input',
+            'aria-label': 'Chrono par tour',
+            onchange: (e: Event) => {
+              saveTurnLimit(Number((e.target as HTMLSelectElement).value));
+              render();
+            },
+          },
+          ...TURN_LIMITS.map((n) => h('option', { value: String(n), selected: n === current }, turnLimitLabel(n))),
+        ),
+      ),
+    );
+  }
+
+  // ---------- réactions émojis ----------
+  function emotesSection(): HTMLElement {
+    const current = emotesEnabled();
+    return h(
+      'section',
+      { class: 'paper-card emotes-settings' },
+      h('h2', { class: 'section-title' }, 'Réactions émojis'),
+      h('p', { class: 'muted small' }, 'En partie en ligne, chacun peut envoyer un émoji aux autres. Masquées : tu ne vois plus celles des autres et tu ne peux plus en envoyer.'),
+      h(
+        'label',
+        { class: 'field' },
+        h('span', null, 'Réactions émojis'),
+        h(
+          'select',
+          {
+            class: 'input',
+            'aria-label': 'Réactions émojis',
+            onchange: (e: Event) => {
+              saveEmotesEnabled((e.target as HTMLSelectElement).value === 'on');
+              render();
+            },
+          },
+          h('option', { value: 'on', selected: current }, 'affichées'),
+          h('option', { value: 'off', selected: !current }, 'masquées'),
+        ),
+      ),
+    );
+  }
+
   // ---------- accueil des réglages ----------
   function homeView(): HTMLElement {
     const active = activeSetId();
@@ -148,6 +213,10 @@ export function renderSettings(onBack: () => void): HTMLElement {
     return h(
       'main',
       { class: 'scroll' },
+      themeSection(),
+      turnLimitSection(),
+      emotesSection(),
+      modesSection((id) => go({ kind: 'mode', id })),
       spellsSection(),
       h('h2', { class: 'section-title' }, 'Jeu de pièces des nouvelles parties'),
       h('p', { class: 'muted small' }, 'Le téléphone qui crée la partie choisit le jeu ; les autres le voient et l’acceptent avant de placer leurs pièces.'),
@@ -235,7 +304,7 @@ export function renderSettings(onBack: () => void): HTMLElement {
               h(
                 'li',
                 null,
-                partsThumb(sh.parts, 'gris', 11),
+                partsThumb(sh.parts, 'gris', 11, sh.ghost === true),
                 h('span', { class: 'grow' }, sh.name),
                 h('button', { class: 'btn btn-ghost btn-sm', onclick: () => go({ kind: 'shape', id: sh.id, back: { kind: 'home' } }) }, 'Modifier'),
                 h(
@@ -300,7 +369,7 @@ export function renderSettings(onBack: () => void): HTMLElement {
     const colorSelect = (value: string, onChange: (c: string) => void, label: string) => {
       const sel = h('select', { class: 'input select', 'aria-label': label }, ...COLOR_IDS.map((c) => h('option', { value: c, selected: c === value }, COLORS[c].name)));
       sel.addEventListener('change', () => onChange(sel.value));
-      return h('span', { class: 'color-field' }, h('span', { class: 'swatch', style: { background: COLORS[value].hex } }, COLORS[value].letter), sel);
+      return h('span', { class: 'color-field' }, h('span', { class: 'swatch', style: { background: pieceColorCss(value, COLORS[value].hex) } }, COLORS[value].letter), sel);
     };
 
     const rows = set.entries.map((e, i) => {
@@ -308,8 +377,27 @@ export function renderSettings(onBack: () => void): HTMLElement {
       return h(
         'li',
         { class: 'entry' },
-        h('span', { class: 'thumb-box' }, shape ? partsThumb(shape.parts, e.color, 11) : ''),
-        h('div', { class: 'entry-main' }, h('strong', null, shape?.name ?? e.shape), colorSelect(e.color, (c) => update((s) => (s.entries[i].color = c)), `Couleur de ${shape?.name ?? 'la pièce'}`)),
+        h('span', { class: 'thumb-box' }, shape ? partsThumb(shape.parts, e.color, 11, shape.ghost === true, e.armored === true) : ''),
+        h(
+          'div',
+          { class: 'entry-main' },
+          h('strong', null, shape?.name ?? e.shape),
+          colorSelect(e.color, (c) => update((s) => (s.entries[i].color = c)), `Couleur de ${shape?.name ?? 'la pièce'}`),
+          h(
+            'label',
+            { class: 'check-row armor-toggle' },
+            h('input', {
+              type: 'checkbox',
+              checked: e.armored === true,
+              onchange: (ev: Event) =>
+                update((s) => {
+                  if ((ev.target as HTMLInputElement).checked) s.entries[i].armored = true;
+                  else delete s.entries[i].armored;
+                }),
+            }),
+            h('span', null, 'Blindée', h('small', { class: 'muted' }, e.count > 1 ? 'chaque exemplaire : 2 déclarations justes' : '2 déclarations justes pour la couler')),
+          ),
+        ),
         h(
           'div',
           { class: 'stepper', role: 'group', 'aria-label': 'Nombre d’exemplaires' },
@@ -336,7 +424,7 @@ export function renderSettings(onBack: () => void): HTMLElement {
                 (ev.currentTarget as HTMLElement).closest('.overlay')?.querySelector<HTMLButtonElement>('.btn-primary')?.click();
               },
             },
-            partsThumb(sh.parts, 'gris', 11),
+            partsThumb(sh.parts, 'gris', 11, sh.ghost === true),
             h('span', null, sh.name),
           ),
         ),
@@ -388,17 +476,17 @@ export function renderSettings(onBack: () => void): HTMLElement {
   }
 
   // ---------- éditeur de forme ----------
-  let draft: { id: string | null; name: string; color: string; parts: Part[] } | null = null;
+  let draft: { id: string | null; name: string; color: string; parts: Part[]; ghost: boolean } | null = null;
   let tool: 'full' | Corner | 'erase' = 'full';
 
   function shapeView(id: string | null, back: View): HTMLElement {
     if (!draft || draft.id !== id) {
       const existing = id ? customShapes().find((x) => x.id === id) : null;
-      draft = { id, name: existing?.name ?? '', color: 'bleu', parts: existing ? existing.parts.map((p) => ({ ...p })) : [] };
+      draft = { id, name: existing?.name ?? '', color: 'bleu', parts: existing ? existing.parts.map((p) => ({ ...p })) : [], ghost: existing?.ghost === true };
     }
     const d = draft;
     const norm = normalizeParts(d.parts);
-    const candidate: ShapeDef = { id: d.id ?? 'nouvelle', name: d.name.trim() || 'Sans nom', parts: norm };
+    const candidate: ShapeDef = { id: d.id ?? 'nouvelle', name: d.name.trim() || 'Sans nom', parts: norm, ...(d.ghost ? { ghost: true } : {}) };
     const err = d.parts.length ? shapeError(candidate) : 'Dessine la forme dans la grille.';
 
     // grille de dessin
@@ -410,7 +498,7 @@ export function renderSettings(onBack: () => void): HTMLElement {
       }
     }
     if (d.parts.length) {
-      const g = partsThumb(d.parts, d.color).firstElementChild as SVGGElement;
+      const g = partsThumb(d.parts, d.color, 12, d.ghost).firstElementChild as SVGGElement;
       svg.append(g);
     }
     svg.addEventListener('click', (ev) => {
@@ -428,7 +516,7 @@ export function renderSettings(onBack: () => void): HTMLElement {
     });
 
     const toolBtn = (t: typeof tool, label: string, content: Node) =>
-      h('button', { class: `tool${tool === t ? ' active' : ''}`, 'aria-pressed': tool === t ? 'true' : 'false', 'aria-label': label, title: label, onclick: () => ((tool = t), render()) }, content);
+      h('button', { class: `tool${tool === t ? ' active' : ''}`, 'aria-pressed': tool === t ? 'true' : 'false', 'aria-label': label, title: d.ghost && CORNERS.includes(t as Corner) ? 'Indisponible pour une forme fantôme' : label, disabled: d.ghost && CORNERS.includes(t as Corner), onclick: () => ((tool = t), render()) }, content);
     const cornerIcon = (cr: Corner) => {
       const pts = { SW: '4,4 4,20 20,20', NW: '4,4 20,4 4,20', NE: '4,4 20,4 20,20', SE: '20,4 20,20 4,20' }[cr];
       const el = s('svg', { viewBox: '0 0 24 24', class: 'icon', 'aria-hidden': 'true' });
@@ -443,11 +531,23 @@ export function renderSettings(onBack: () => void): HTMLElement {
       const save = root.querySelector<HTMLButtonElement>('.save-shape');
       if (save) save.disabled = !!err || !d.name.trim();
     });
+    const ghostBox = h('input', { type: 'checkbox', id: 'shape-ghost', checked: d.ghost });
+    ghostBox.addEventListener('change', () => {
+      d.ghost = ghostBox.checked;
+      if (d.ghost) {
+        // Une forme fantôme n'a que des cases pleines : les demi-cases (diagonales) sont retirées.
+        const had = d.parts.some((p) => p.corner);
+        d.parts = d.parts.filter((p) => !p.corner);
+        if (CORNERS.includes(tool as Corner)) tool = 'full';
+        if (had) toast('Les diagonales ont été retirées : une forme fantôme n’a que des cases pleines.', 'warn', 4000);
+      }
+      render();
+    });
     const colorSel = h('select', { class: 'input select', 'aria-label': 'Couleur de l’aperçu' }, ...COLOR_IDS.map((c) => h('option', { value: c, selected: c === d.color }, COLORS[c].name)));
     colorSel.addEventListener('change', () => ((d.color = colorSel.value), render()));
 
     const previews = !err
-      ? h('div', { class: 'rot-previews', 'aria-label': 'Les 4 orientations' }, ...[0, 1, 2, 3].map((rot) => partsThumb(rotateParts(norm, rot as 0 | 1 | 2 | 3), d.color, 13)))
+      ? h('div', { class: 'rot-previews', 'aria-label': 'Les 4 orientations' }, ...[0, 1, 2, 3].map((rot) => partsThumb(rotateParts(norm, rot as 0 | 1 | 2 | 3), d.color, 13, d.ghost)))
       : null;
 
     return h(
@@ -455,6 +555,7 @@ export function renderSettings(onBack: () => void): HTMLElement {
       { class: 'scroll' },
       h('label', { class: 'field' }, h('span', null, 'Nom'), nameInput),
       h('div', { class: 'toolbar six', role: 'toolbar', 'aria-label': 'Outils de dessin' }, toolBtn('full', 'Case pleine', fullIcon), ...CORNERS.map((cr) => toolBtn(cr, CORNER_LABEL[cr], cornerIcon(cr))), toolBtn('erase', 'Gomme', icon(ICONS.eraser))),
+      h('label', { class: 'check-row' }, ghostBox, h('span', null, 'Fantôme', h('small', { class: 'muted' }, 'Le laser traverse la pièce sans la toucher. Cases pleines seulement.'))),
       h('div', { class: 'canvas-wrap' }, svg),
       h('p', { class: 'muted small' }, 'Touche une case pour la remplir avec l’outil choisi (touche-la encore pour l’effacer). Les côtés pleins arrêtent le laser, les diagonales le dévient. Au plus 12 cases, d’un seul tenant.'),
       err ? h('p', { class: 'error small', role: 'status' }, err) : h('p', { class: 'ok-text small', role: 'status' }, 'Forme valide.'),
@@ -480,7 +581,7 @@ export function renderSettings(onBack: () => void): HTMLElement {
             class: 'btn btn-primary save-shape',
             disabled: !!err || !d.name.trim(),
             onclick: () => {
-              const shape: ShapeDef = { id: d.id ?? uid('f'), name: d.name.trim().slice(0, 24), parts: norm };
+              const shape: ShapeDef = { id: d.id ?? uid('f'), name: d.name.trim().slice(0, 24), parts: norm, ...(d.ghost ? { ghost: true } : {}) };
               const e2 = shapeError(shape);
               if (e2) return toast(e2, 'error');
               saveShape(shape);

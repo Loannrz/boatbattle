@@ -3,18 +3,26 @@
  */
 
 import { COLORS } from '../../config/pieces';
-import { COL_LABELS, GRID_SIZE, cellLabel, catalogOf, spellDef, spellsFor, validatePlacement, type Edge, type Rotation, type Side, type SpellDef } from '../../engine';
+import { COL_LABELS, GRID_SIZE, cellLabel, catalogOf, spellDef, spellsFor, placementCells, validatePlacement, type Edge, type Rotation, type Side, type SpellDef } from '../../engine';
 import type { PlayerSession } from '../../game/session';
 import type { PlayerIndex, SpellAction } from '../../game/protocol';
 import { playerColor, type App } from '../app';
 import { confirmBox, h, icon, toast } from '../dom';
 import { ICONS } from '../icons';
+import { pieceColorCss } from '../themes';
 import { createPieceEditor } from '../pieceEditor';
 import { createBoard } from '../boardView';
 import { demoOverlays } from '../spellVisual';
 import type { BoardPiece } from '../boardView';
 
 // ---------- fenêtre de choix (se ferme dès qu'on touche une option) ----------
+
+/** Vrai si une des pièces `ps` recouvre une case d'une pièce de `others` (vivante ou coulée). */
+function overlapsAny(ps: readonly { pieceId: string; r: number; c: number; rot: 0 | 1 | 2 | 3 }[], others: readonly { pieceId: string; r: number; c: number; rot: 0 | 1 | 2 | 3 }[], cat: Parameters<typeof placementCells>[1]): boolean {
+  const taken = new Set<string>();
+  for (const o of others) for (const k of placementCells(o, cat)) taken.add(`${k.r},${k.c}`);
+  return ps.some((p) => placementCells(p, cat).some((k) => taken.has(`${k.r},${k.c}`)));
+}
 
 function pickModal<T>(title: string, build: (done: (v: T) => void) => (Node | null)[]): Promise<T | null> {
   return new Promise((resolve) => {
@@ -96,17 +104,17 @@ async function pickPieceAndSpot(app: App, session: PlayerSession): Promise<{ par
     pairs.map((p) => ({
       label: `${set.shapes.find((s) => s.id === p.shape)?.name ?? p.shape} ${(COLORS[p.color]?.name ?? p.color).toLowerCase()}`,
       value: p,
-      swatch: COLORS[p.color]?.hex,
+      swatch: pieceColorCss(p.color, COLORS[p.color]?.hex),
     })),
     1,
-    'Elle s’ajoute aux pièces de ton adversaire à trouver. Tu la poses où tu veux (même sur une pièce coulée), il ne verra pas où.',
+    'Elle s’ajoute aux pièces de ton adversaire à trouver. Tu la poses où tu veux (jamais sur une autre pièce, même coulée), il ne verra pas où.',
   );
   if (!choice) return null;
   const n = session.state.log.length;
-  const def = { id: `x${n}.${choice.shape}.${choice.color}`, shape: choice.shape, color: choice.color };
+  const def = { id: `x${n}.${choice.shape}.${choice.color}`, shape: choice.shape, color: choice.color, armored: set.entries.some((e) => e.armored === true && e.shape === choice.shape && e.color === choice.color) || undefined };
   const base = session.catalog!;
   const cat = { ...catalogOf(set), pieces: [...base.pieces, def], shapes: base.shapes };
-  const fixed: BoardPiece[] = session.state.placement.map((p) => ({ ...p, style: session.mySunk.has(p.pieceId) ? 'sunk' : 'normal' }));
+  const fixed: BoardPiece[] = session.state.placement.map((p) => ({ ...p, style: session.mySunk.has(p.pieceId) ? 'sunk' : 'normal', cracked: session.myShieldBroken.has(p.pieceId) && !session.mySunk.has(p.pieceId) }));
   const spot = await pickModal<Spot>('Place la nouvelle pièce', (done) => {
     const holder = h('div', null);
     let current: Spot | null = null;
@@ -122,7 +130,7 @@ async function pickPieceAndSpot(app: App, session: PlayerSession): Promise<{ par
           trayIds: [def.id],
           trayTitle: 'Pièce à poser',
           selectedId: def.id,
-          isValid: (ps) => validatePlacement([...session.alivePlacement(), ...ps], cat).length === 0,
+          isValid: (ps) => validatePlacement([...session.alivePlacement(), ...ps], cat).length === 0 && !overlapsAny(ps, session.state.placement, cat),
           onCommit: (ps) => {
             const p = ps.find((x) => x.pieceId === def.id);
             current = p ? { r: p.r, c: p.c, rot: p.rot } : null;
@@ -190,7 +198,7 @@ async function askParams(def: SpellDef, session: PlayerSession, target: PlayerIn
       const colors = [...new Set(session.piecesOf(target ?? session.opp).map((p) => p.color))];
       return options<Partial<SpellAction>>(
         def.name,
-        colors.map((c) => ({ label: COLORS[c]?.name ?? c, value: { color: c }, swatch: COLORS[c]?.hex })),
+        colors.map((c) => ({ label: COLORS[c]?.name ?? c, value: { color: c }, swatch: pieceColorCss(c, COLORS[c]?.hex) })),
         2,
         `Quelle couleur chercher chez ${target === null ? 'l’adversaire' : session.nameOf(target)} ?`,
       );
@@ -273,12 +281,14 @@ async function playInner(app: App, session: PlayerSession, def: SpellDef): Promi
     params = await askParams(def, session, target);
     if (!params) return;
   }
-  const cost = def.id === 'freeze' ? 'Ce sort ne prend pas ton tour.' : 'Lancer un sort remplace ton tir de ce tour.';
+  const cost = def.id === 'freeze' ? 'Ce sort ne prend pas ton tour.' : def.id === 'front' ? 'Ce sort ne prend pas ton tour : tu tires juste après. Si tu lances un autre sort ou déclares une pièce, l’effet est perdu.' : 'Lancer un sort remplace ton tir de ce tour.';
   const onWhom = target !== null && session.playerCount > 2 ? ` Cible : ${session.nameOf(target)}.` : '';
   const ok = await confirmBox(`Lancer « ${def.name} » ?`, `${def.desc}${onWhom} ${cost}`, 'Lancer');
   if (!ok) return;
-  if (session.cast(def.id, params, spot, target ?? undefined)) app.setUi({ tab: 'shoot', selectedPiece: null, target: session.playerCount > 2 && target !== null ? target : app.ui.target });
-  else toast('Impossible de lancer ce sort maintenant.', 'warn');
+  if (session.cast(def.id, params, spot, target ?? undefined)) {
+    app.setUi({ tab: 'shoot', selectedPiece: null, target: session.playerCount > 2 && target !== null ? target : app.ui.target });
+    if (def.id === 'front') toast('Tir de face armé : tire maintenant', 'ok', 2500);
+  } else toast('Impossible de lancer ce sort maintenant.', 'warn');
 }
 
 export function spellsTab(app: App, session: PlayerSession): HTMLElement {
@@ -317,6 +327,7 @@ export function spellsTab(app: App, session: PlayerSession): HTMLElement {
           count !== null && count > 1 ? h('span', { class: 'count' }, `×${count}`) : null,
         ),
         h('p', { class: 'muted small' }, def.desc),
+        count !== null && st.sandbox && (def.minPlayers ?? 2) > session.playerCount ? h('p', { class: 'notice' }, `Indisponible à ${session.playerCount} joueurs : il en faut au moins ${def.minPlayers}. Ajoute des robots dans l’onglet Test.`) : null,
         count !== null
           ? h('button', { class: 'btn btn-primary btn-sm', disabled: !!blocked, title: blocked ?? undefined, onclick: () => void play(app, session, def) }, icon(ICONS.wand), 'Lancer')
           : null,
@@ -324,7 +335,7 @@ export function spellsTab(app: App, session: PlayerSession): HTMLElement {
     );
   };
 
-  const available = spellsFor(session.playerCount);
+  const available = spellsFor(st.sandbox ? Infinity : session.playerCount); // mode test : tous les sorts, ceux de 3+ joueurs bloqués avec leur raison
   const mine = available.filter((d) => counts.has(d.id));
   const all = available.filter((d) => cfg.pool.includes(d.id));
 
@@ -332,7 +343,7 @@ export function spellsTab(app: App, session: PlayerSession): HTMLElement {
     'div',
     { class: 'tab-content' },
     h('h2', { class: 'screen-title' }, 'Sorts', h('span', { class: 'count' }, `${st.spells.length} en réserve`)),
-    h('p', { class: 'muted small' }, rules.length ? `Tu gagnes ${rules.join(' et ')}. Lancer un sort remplace ton tir (sauf Gel).${multi ? ' Un sort qui vise un joueur te demande d’abord qui viser ; « privé » : seuls toi et la cible en voyez le détail.' : ''}` : 'Aucun sort n’est distribué automatiquement dans cette partie.'),
+    h('p', { class: 'muted small' }, rules.length ? `Tu gagnes ${rules.join(' et ')}. Lancer un sort remplace ton tir (sauf Gel et Tir de face).${multi ? ' Un sort qui vise un joueur te demande d’abord qui viser ; « privé » : seuls toi et la cible en voyez le détail.' : ''}` : 'Aucun sort n’est distribué automatiquement dans cette partie.'),
     st.silenced ? h('p', { class: 'notice' }, 'Réduit au silence : tu ne peux pas lancer de sort à ce tour.') : null,
     session.forcedTarget !== null ? h('p', { class: 'notice' }, `Diversion : tes sorts qui visent un joueur doivent viser ${session.nameOf(session.forcedTarget)}.`) : null,
     !canAct && mine.length ? h('p', { class: 'muted small' }, 'Tu pourras lancer tes sorts à ton tour.') : null,

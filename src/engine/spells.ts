@@ -65,14 +65,14 @@ export const SPELLS: readonly SpellDef[] = [
   { id: 'sabotage', name: 'Sabotage', desc: 'Détruit un sort au hasard dans la réserve du joueur visé.', target: 'opp', param: 'none', visibility: 'private' },
   { id: 'silence', name: 'Silence', desc: 'Le joueur visé ne pourra pas lancer de sort à son prochain tour.', target: 'opp', param: 'none', visibility: 'private' },
   { id: 'freeze', name: 'Gel', desc: 'Ne prend pas ton tour : tu rejoues tout de suite, et le joueur visé saute son prochain tour. (À deux : tu joues deux tours de suite.)', target: 'opp', param: 'none', visibility: 'public' },
+  { id: 'front', name: 'Tir de face', desc: 'Ne prend pas ton tour : tu tires juste après. Ton prochain tir part tout droit et s’arrête sur la première pièce rencontrée : tu apprends seulement sa couleur et sa distance en cases depuis le bord (1 = la première case), sans rebond ni sortie. Si tu lances un autre sort ou déclares une pièce, l’effet est perdu.', target: 'own', param: 'none', visibility: 'public' },
   { id: 'addpiece', name: 'Renfort', desc: 'Ajoute une pièce de ton choix à TA grille, où tu veux : tes adversaires ont une pièce de plus à trouver. Ils la voient apparaître dans leur carnet, mais pas où elle est.', target: 'own', param: 'piece', visibility: 'public' },
-  { id: 'shuffle', name: 'Tempête', desc: 'Mélange toute TA grille au hasard, y compris tes pièces coulées qui reviennent en jeu. Tout le monde le voit : les carnets te concernant sont remis à zéro (croix, formes supposées et pièces coulées).', target: 'own', param: 'none', visibility: 'public' },
+  { id: 'shuffle', name: 'Tempête', desc: 'Déplace au hasard jusqu’à 3 de TES pièces encore en jeu, à des emplacements secrets (une pièce peut se poser sur une pièce coulée). Les pièces coulées restent coulées. Tout le monde voit la Tempête et le nombre de pièces déplacées, pas lesquelles ni où ; les carnets ne changent pas.', target: 'own', param: 'none', visibility: 'public' },
   { id: 'relocate', name: 'Déménagement', desc: 'Déplace une de tes pièces à flot au hasard sur un nouvel emplacement libre, sans que personne le sache.', target: 'self', param: 'none', visibility: 'secret' },
   { id: 'pivot', name: 'Pivot', desc: 'Fait pivoter une de tes pièces à flot sur place, sans que personne le sache.', target: 'self', param: 'none', visibility: 'secret' },
   { id: 'revive', name: 'Résurrection', desc: 'Ressuscite une de tes pièces coulées, au hasard. Tout le monde voit laquelle revient en jeu (elle n’est plus « coulée » dans les carnets) et peut la couler de nouveau. Elle revient à un emplacement libre choisi au hasard, que les adversaires ne connaissent pas.', target: 'own', param: 'revived', visibility: 'public' },
-  { id: 'fog', name: 'Brume', desc: 'Le prochain tir reçu ne révèle aucune couleur.', target: 'self', param: 'none', visibility: 'secret' },
+  { id: 'fog', name: 'Brume', desc: 'Le prochain tir reçu traverse ta grille comme si elle était vide : il ressort tout droit en face, sans aucune couleur.', target: 'self', param: 'none', visibility: 'secret' },
   { id: 'decoy', name: 'Leurre', desc: 'Le prochain tir reçu annoncera une fausse couleur en plus des vraies.', target: 'self', param: 'none', visibility: 'secret' },
-  { id: 'mirage', name: 'Mirage', desc: 'Le prochain tir reçu traverse ta grille comme si elle était vide.', target: 'self', param: 'none', visibility: 'secret' },
   { id: 'camouflage', name: 'Camouflage', desc: 'La prochaine déclaration visant ta grille sera refusée, même si elle est juste : son auteur perd son tour.', target: 'self', param: 'none', visibility: 'secret' },
   { id: 'draw', name: 'Pioche', desc: 'Pioche tout de suite deux nouveaux sorts au hasard.', target: 'self', param: 'none', visibility: 'secret' },
   // ---- sorts réservés aux parties à 3 ou 4 joueurs (ordre des tours) ----
@@ -102,6 +102,16 @@ export function isOwnSpell(id: string): boolean {
   return !!d && (d.target === 'own' || d.target === 'self');
 }
 
+/**
+ * Tir de face armé : le tour `n` appartient à `by` et le tour juste avant (n - 1) est un Tir de
+ * face lancé par `by`. Le sort ne prend pas le tour, donc `by` joue tout de suite après. Tout
+ * autre tour entre les deux (autre sort, Gel, déclaration, tour passé) fait perdre l'effet.
+ */
+export function frontArmedAt(log: readonly { by: number; action: { kind: string; spell?: string } }[], n: number, by: number): boolean {
+  const prev = n > 0 ? log[n - 1] : undefined;
+  return !!prev && prev.by === by && prev.action.kind === 'spell' && prev.action.spell === 'front';
+}
+
 // ---------- réglages ----------
 
 export interface SpellConfig {
@@ -127,10 +137,27 @@ export function sanitizeSpellConfig(x: unknown): SpellConfig | null {
   const o = x as Record<string, unknown>;
   if (typeof o.enabled !== 'boolean' || typeof o.onSink !== 'boolean') return null;
   if (!Number.isInteger(o.everyTurns) || (o.everyTurns as number) < 0 || (o.everyTurns as number) > 20) return null;
-  if (!Array.isArray(o.pool) || o.pool.length > SPELLS.length) return null;
-  const pool = [...new Set(o.pool.filter((p): p is string => typeof p === 'string' && SPELL_IDS.includes(p)))];
-  if (pool.length !== new Set(o.pool).size) return null;
+  if (!Array.isArray(o.pool)) return null;
+  const known = o.pool.filter((p) => p !== 'mirage'); // sort supprimé : réglages anciens tolérés
+  if (known.length > SPELLS.length) return null;
+  const pool = [...new Set(known.filter((p): p is string => typeof p === 'string' && SPELL_IDS.includes(p)))];
+  if (pool.length !== new Set(known).size) return null;
   return { enabled: o.enabled, everyTurns: o.everyTurns as number, onSink: o.onSink, pool };
+}
+
+/** Sorts ajoutés depuis les premiers réglages enregistrés (sans liste `known`) : Tir de face. */
+export const SPELLS_SINCE_LEGACY: readonly string[] = ['front'];
+
+/**
+ * Réglages lus de ce téléphone : les sorts NOUVEAUX (inconnus de la liste `known` enregistrée avec
+ * les réglages) sont activés d'office, sans réactiver ceux que le joueur avait désactivés. Sans liste
+ * (réglages enregistrés avant qu'on la garde), seuls SPELLS_SINCE_LEGACY sont considérés nouveaux.
+ * Réservé au stockage local : jamais appliqué aux réglages reçus d'un hôte (son pool fait foi).
+ */
+export function withNewSpells(cfg: SpellConfig, known: unknown): SpellConfig {
+  const was = Array.isArray(known) ? known.filter((x): x is string => typeof x === 'string') : SPELL_IDS.filter((id) => !SPELLS_SINCE_LEGACY.includes(id));
+  const added = SPELL_IDS.filter((id) => !was.includes(id) && !cfg.pool.includes(id));
+  return added.length ? { ...cfg, pool: [...cfg.pool, ...added] } : cfg;
 }
 
 // ---------- géométrie des zones ----------

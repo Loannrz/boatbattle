@@ -11,19 +11,28 @@ import { RULES } from '../config/rules';
 import type { Activity } from '../game/protocol';
 import { PlayerSession, freshState, newGameId, type Mode, type SessionEvent, type TurnEntry } from '../game/session';
 import { createLocalPair } from '../game/transport';
+import { Sandbox, robotCountOf, type RobotCount } from '../game/sandbox';
+import { sandboxBanner } from './screens/sandbox';
 import { HubGuest, HubHost } from '../net/hub';
 import type { PeerLink } from '../net/peer';
 import { decodeDesc, extractCode } from '../net/sdpCodec';
 import { buzz, confirmBox, h, modal, toast } from './dom';
+import { clearEmotes, showEmote } from './emotes';
 import { renderConnect, type ConnectOptions } from './screens/connect';
 import { renderHandoff, renderLobby, renderOver, renderPlacement, renderPlaying, renderReview, renderWaiting } from './screens/game';
 import { renderHome, rulesContent } from './screens/home';
 import { renderSettings } from './screens/settings';
-import { activeSet, spellConfig } from './library';
-import { describeSpell, spellName } from './spellText';
-import { store } from './storage';
+import { renderTutorial } from './screens/tutorial';
+import { renderPuzzle } from './screens/puzzle';
+import { renderHistory } from './screens/history';
+import { HistoryRecorder } from '../game/history';
+import { activeSet, gameModeSetting, spellConfig } from './library';
+import { resolveMode } from '../engine/modes';
+import { fogOrderText } from './modeView';
+import { describeSpell, frontShotText, ghostNote, spellName } from './spellText';
+import { emotesEnabled, store, turnLimit } from './storage';
 
-export type Tab = 'shoot' | 'notes' | 'spells' | 'board';
+export type Tab = 'shoot' | 'notes' | 'spells' | 'board' | 'test';
 export type Tool = 'x' | 'o' | '?' | 'erase' | 'shapes';
 
 export interface UiState {
@@ -47,9 +56,11 @@ export interface GameCtx {
   handoff: PlayerIndex | null;
   handoffInfo: string | null;
   cleanup: (() => void)[];
+  /** Mode test (bac à sable) : rien n'est sauvegardé ni enregistré. */
+  sandbox?: Sandbox;
 }
 
-type Ctx = { kind: 'home' } | { kind: 'settings'; el: HTMLElement } | { kind: 'connect'; dispose: () => void; el: HTMLElement; session: PlayerSession } | GameCtx;
+type Ctx = { kind: 'home' } | { kind: 'settings'; el: HTMLElement } | { kind: 'history'; el: HTMLElement; dispose: () => void } | { kind: 'connect'; dispose: () => void; el: HTMLElement; session: PlayerSession } | GameCtx;
 
 interface WakeLockLike {
   release(): Promise<void>;
@@ -58,6 +69,8 @@ interface WakeLockLike {
 
 const KEY_NAME = 'bb.name';
 const KEY_CURRENT = 'bb.current';
+/** Réglage du mode test (nombre de robots) : jamais une sauvegarde de partie. */
+const KEY_SANDBOX_ROBOTS = 'bb.test.robots';
 const keyFor = (mode: Mode, i: PlayerIndex) => (mode === 'online' ? 'bb.online' : `bb.${mode}.${i}`);
 
 export { store };
@@ -78,8 +91,17 @@ export class App {
   /** Hub réseau courant (gardé même si on revient à l'accueil). */
   private hub: HubHost | HubGuest | null = null;
   private wakeLock: WakeLockLike | null = null;
+  /** Historique des parties : enregistre chaque partie terminée, une seule fois. */
+  private recorder = new HistoryRecorder(store);
 
   constructor(private root: HTMLElement) {
+    // Une partie finie et sauvegardée mais pas encore enregistrée (app fermée à la fin) : on la rattrape.
+    try {
+      const saved = this.loadSaved();
+      if (saved) this.recorder.record(Object.values(saved.sessions) as PlayerSession[]);
+    } catch {
+      /* l'historique ne doit jamais empêcher l'app de démarrer */
+    }
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') void this.updateWakeLock();
     });
@@ -96,7 +118,7 @@ export class App {
       this.pendingRender = true;
       return;
     }
-    if (this.ctx.kind === 'connect' || this.ctx.kind === 'settings') {
+    if (this.ctx.kind === 'connect' || this.ctx.kind === 'settings' || this.ctx.kind === 'history') {
       if (this.root.firstChild !== this.ctx.el) this.root.replaceChildren(this.ctx.el);
       this.lastKey = this.ctx.kind;
       return;
@@ -109,6 +131,8 @@ export class App {
     } else {
       const ctx = this.ctx;
       const session = ctx.sessions[ctx.viewer]!;
+      // Un seul téléphone : le chrono d'un joueur ne tourne que quand il a le téléphone en main (écran de passage fermé).
+      if (ctx.mode === 'local') for (const [i, s] of Object.entries(ctx.sessions)) s?.setClockHold(ctx.handoff !== null || Number(i) !== ctx.viewer);
       if (ctx.handoff !== null) {
         const name = ctx.sessions[ctx.handoff]?.state.myName ?? `Joueur ${ctx.handoff + 1}`;
         el = renderHandoff(this, name, ctx.handoffInfo);
@@ -124,6 +148,11 @@ export class App {
         else el = renderPlaying(this, ctx, session);
         session.setActivity(phase === 'playing' ? this.currentActivity() : null);
       }
+    }
+    if (this.ctx.kind === 'game' && this.ctx.sandbox) {
+      const top = el.querySelector(':scope > .topbar');
+      if (top) top.after(sandboxBanner());
+      else el.prepend(sandboxBanner());
     }
     // conserver la position de défilement si on reste sur le même écran
     const oldScroll = this.root.querySelector('.scroll')?.scrollTop ?? 0;
@@ -238,7 +267,7 @@ export class App {
     this.clearSaved();
     this.closeHub();
     const session = new PlayerSession(
-      freshState('online', role === 'host' ? 0 : 1, name, role === 'host' ? newGameId() : '', role === 'host' ? activeSet() : null, spellConfig()),
+      freshState('online', role === 'host' ? 0 : 1, name, role === 'host' ? newGameId() : '', role === 'host' ? activeSet() : null, spellConfig(), undefined, role === 'host' ? turnLimit() : 0, role === 'host' ? resolveMode(gameModeSetting(), 'online') : undefined),
       store,
       keyFor('online', 0),
     );
@@ -321,14 +350,74 @@ export class App {
     this.newPairGame('bot', this.myName() || 'Moi', 'Robot');
   }
 
+  // ---------- mode test (bac à sable) ----------
+
+  /** Mode test : aucune sauvegarde, aucun historique, pas de chrono ; la sauvegarde en cours n'est jamais touchée. */
+  startSandbox(): void {
+    const robots = robotCountOf(Number(store.getItem(KEY_SANDBOX_ROBOTS)));
+    const sb = new Sandbox({ name: this.myName() || 'Moi', set: activeSet(), mode: gameModeSetting(), robots });
+    sb.newGame();
+    this.ui = defaultUi();
+    this.enterSandbox(sb);
+  }
+
+  private enterSandbox(sb: Sandbox): void {
+    this.disposeCtx();
+    sb.start();
+    const sessions: Partial<Record<PlayerIndex, PlayerSession>> = {};
+    sb.sessions.forEach((s, i) => (sessions[i as PlayerIndex] = s));
+    const ctx: GameCtx = { kind: 'game', mode: 'bot', sessions, viewer: 0, handoff: null, handoffInfo: null, cleanup: [() => sb.stop()], sandbox: sb };
+    this.ctx = ctx; // pas de recorder.watch : jamais enregistré
+    this.wireSessions(ctx);
+    this.render();
+  }
+
+  /** Nouvelle partie de test : nouveau placement des robots, réserve à 99, mon placement gardé. */
+  async sandboxRestart(ask = true): Promise<void> {
+    const sb = this.ctx.kind === 'game' ? this.ctx.sandbox : undefined;
+    if (!sb) return;
+    if (ask && sb.me.state.log.length > 0 && !(await confirmBox('Recommencer ?', 'Nouveau placement du robot, sorts remis à ×99. Tes pièces restent comme elles sont.', 'Recommencer'))) return;
+    const keep = sb.me.state.placement;
+    this.disposeCtx();
+    sb.newGame(keep);
+    this.ui = { ...defaultUi(), tab: 'test' };
+    this.enterSandbox(sb);
+  }
+
+  /** Revient au début de mon dernier tour. */
+  sandboxUndo(): void {
+    const sb = this.ctx.kind === 'game' ? this.ctx.sandbox : undefined;
+    if (!sb) return;
+    this.disposeCtx();
+    const ok = sb.undo();
+    this.ui = { ...defaultUi(), tab: 'test' };
+    if (!ok) sb.newGame();
+    this.enterSandbox(sb);
+    if (ok) toast('Dernier coup annulé.', 'ok', 1800);
+  }
+
+  /** Change le nombre de robots (relance la partie). */
+  async sandboxSetRobots(n: RobotCount): Promise<void> {
+    const sb = this.ctx.kind === 'game' ? this.ctx.sandbox : undefined;
+    if (!sb || sb.robots === n) return;
+    if (sb.me.state.log.length > 0 && !(await confirmBox(`${n} robot${n > 1 ? 's' : ''} ?`, 'La partie de test est relancée.', 'Relancer'))) return;
+    store.setItem(KEY_SANDBOX_ROBOTS, String(n));
+    sb.opts.robots = n;
+    this.disposeCtx();
+    sb.newGame();
+    this.ui = { ...defaultUi(), tab: 'test' };
+    this.enterSandbox(sb);
+  }
+
   private newPairGame(mode: 'local' | 'bot', name0: string, name1: string): void {
     this.clearSaved();
     const gameId = newGameId();
     const set = activeSet(); // même jeu pour les deux joueurs, accepté d'office
     const cfg = spellConfig();
     const names = [name0, name1];
-    const a = new PlayerSession(freshState(mode, 0, name0, gameId, set, cfg, names), store, keyFor(mode, 0));
-    const b = new PlayerSession(freshState(mode, 1, name1, gameId, set, cfg, names), store, keyFor(mode, 1));
+    const limit = turnLimit(); // en mode robot, seul le joueur humain est chronométré
+    const a = new PlayerSession(freshState(mode, 0, name0, gameId, set, cfg, names, limit, resolveMode(gameModeSetting(), mode)), store, keyFor(mode, 0));
+    const b = new PlayerSession(freshState(mode, 1, name1, gameId, set, cfg, names, limit, resolveMode(gameModeSetting(), mode)), store, keyFor(mode, 1));
     a.persist();
     b.persist();
     store.setItem(KEY_CURRENT, mode);
@@ -342,6 +431,7 @@ export class App {
     a.attach(ta);
     b.attach(tb);
     const ctx: GameCtx = { kind: 'game', mode, sessions: { 0: a, 1: b }, viewer: 0, handoff: null, handoffInfo: null, cleanup: [] };
+    this.recorder.watch([a, b]);
     if (mode === 'bot') ctx.cleanup.push(driveBot(b));
     // Mode un seul téléphone : reprendre sur le bon joueur.
     if (mode === 'local') {
@@ -370,29 +460,42 @@ export class App {
     if (this.ctx !== ctx) return;
     const s = ctx.sessions[idx]!;
     const isViewer = idx === ctx.viewer && ctx.handoff === null;
-    if (ctx.mode === 'bot' && idx === 1) return;
+    if (ctx.mode === 'bot' && idx >= 1) return; // les robots (mode test : jusqu'à 3)
     switch (e.type) {
       case 'incoming':
         if (ctx.mode === 'local') return; // affiché au passage du téléphone
         buzz(40);
-        toast(`${s.nameOf(e.entry.by)} : ${describeTurn(e.entry, s)}`, 'info', 4500);
+        toast(s.gameMode === 'fog' ? 'Un coup touche ta grille : voir « Mon plateau ».' : `${s.nameOf(e.entry.by)} : ${describeTurn(e.entry, s)}`, 'info', 4500);
         if (this.ui.tab !== 'board') this.ui.unseenIncoming = true;
         break;
       case 'turn':
         if (!isViewer || s.playerCount < 3) return;
+        if (s.gameMode === 'fog') {
+          if (s.fogOf(e.entry) === 'order') toast(fogOrderText(e.entry, s), 'info', 3500); // Brouillard : sorts publics seulement, sans cible cachée
+          return;
+        }
         toast(`${s.nameOf(e.entry.by)}${e.entry.target !== e.entry.by ? ` → ${s.nameOf(e.entry.target)}` : ''} : ${describeTurn(e.entry, s)}`, 'info', 3500);
+        break;
+      case 'timeout':
+        if (!isViewer || ctx.sandbox) return; // mode test : un robot qui passe n'est pas un temps écoulé
+        buzz(40);
+        toast(`${s.nameOf(e.entry.by)} a pris trop de temps : le tour passe.`, 'warn', 4000);
         break;
       case 'outcome':
         if (!isViewer) return;
         buzz(25);
         // Le résultat d'un tir s'affiche déjà dans la carte « Ton dernier coup ».
-        if (e.entry.result.kind === 'claim') toast(describeTurn(e.entry, s), e.entry.result.ok ? 'ok' : 'warn', 4500);
+        if (e.entry.result.kind === 'claim') toast(`${e.entry.result.shield ? `${s.nameOf(e.entry.target)} : ` : ''}${describeTurn(e.entry, s)}`, e.entry.result.ok ? 'ok' : 'warn', 4500);
         break;
       case 'eliminated':
         if (!isViewer) return;
         buzz(60);
         toast(e.player === s.state.me ? 'Toutes tes pièces sont coulées : tu es éliminé. Tu peux suivre la fin de la partie.' : `${s.nameOf(e.player)} est éliminé !`, e.player === s.state.me ? 'warn' : 'ok', 5000);
         break;
+      case 'emote':
+        // Réactions : en ligne seulement, et seulement si je ne les ai pas masquées.
+        if (ctx.mode === 'online' && emotesEnabled()) showEmote(s.nameOf(e.from), playerColor(e.from), e.id);
+        return;
       case 'spell-gained':
         if (isViewer) toast(`Nouveau sort : ${spellName(e.spell)}`, 'ok', 3500);
         break;
@@ -453,8 +556,10 @@ export class App {
     }
     if (session.state.me === 0 && !(this.hub instanceof HubHost)) this.hostHub(session);
     const ctx: GameCtx = { kind: 'game', mode: 'online', sessions: { [session.state.me]: session }, viewer: session.state.me, handoff: null, handoffInfo: null, cleanup: [] };
+    this.recorder.watch([session]);
     this.ctx = ctx;
     this.wireSessions(ctx);
+    session.resumeClock(); // chrono sauvegardé : le minuteur reprend même sans connexion
     this.render();
   }
 
@@ -522,8 +627,9 @@ export class App {
     const c = this.ctx;
     if (c.kind === 'game') {
       c.cleanup.forEach((f) => f());
+      clearEmotes();
       for (const s of Object.values(c.sessions)) if (s && c.mode !== 'online') s.detach();
-    } else if (c.kind === 'connect') {
+    } else if (c.kind === 'connect' || c.kind === 'history') {
       c.dispose();
     }
     this.ctx = { kind: 'home' };
@@ -535,6 +641,42 @@ export class App {
     this.render();
   }
 
+  /** Tutoriel interactif : écran autonome (même mécanisme que les Réglages). */
+  openTutorial(): void {
+    this.disposeCtx();
+    this.ctx = { kind: 'settings', el: renderTutorial(() => this.goHome()) };
+    this.render();
+  }
+
+  /** Puzzle du jour : écran autonome (même mécanisme que les Réglages). */
+  openPuzzle(): void {
+    this.disposeCtx();
+    this.ctx = { kind: 'settings', el: renderPuzzle(() => this.goHome()) };
+    this.render();
+  }
+
+  /** « Mes parties » : liste des parties terminées (ou revue directe de la partie `id`). */
+  openHistory(id: string | null = null): void {
+    this.disposeCtx();
+    const { el, dispose } = renderHistory(() => this.goHome(), id);
+    this.ctx = { kind: 'history', el, dispose };
+    this.render();
+  }
+
+  /** Depuis l'écran de fin : revoir la partie qui vient de finir. */
+  reviewCurrent(): void {
+    const ctx = this.ctx;
+    if (ctx.kind !== 'game' || ctx.sandbox) return; // mode test : jamais dans l'historique
+    const sessions = [ctx.sessions[0], ctx.sessions[1]].filter((x): x is PlayerSession => !!x);
+    const main = ctx.mode === 'online' ? ctx.sessions[ctx.viewer] : ctx.sessions[0];
+    const game = main && this.recorder.record(ctx.mode === 'online' ? [main] : sessions);
+    if (!game) {
+      toast('La partie n’a pas pu être enregistrée.', 'warn');
+      return;
+    }
+    this.openHistory(game.id);
+  }
+
   goHome(): void {
     this.disposeCtx();
     this.ui = defaultUi();
@@ -543,6 +685,16 @@ export class App {
   }
 
   async openMenu(): Promise<void> {
+    if (this.ctx.kind === 'game' && this.ctx.sandbox) {
+      // Mode test : rien n'est sauvegardé, et la partie en cours de l'accueil n'est jamais touchée.
+      const t = await modal('Menu', h('p', { class: 'muted' }, 'Mode test : rien n’est enregistré. Ta partie sauvegardée reste intacte.'), [
+        { label: 'Règles', value: 'rules' },
+        { label: 'Quitter le mode test', value: 'home', kind: 'primary' },
+      ]);
+      if (t === 'home') this.goHome();
+      else if (t === 'rules') await modal('Règles du jeu', rulesContent(), [{ label: 'Compris', value: 'ok', kind: 'primary' }]);
+      return;
+    }
     const v = await modal('Menu', h('p', { class: 'muted' }, 'La partie est sauvegardée automatiquement sur ce téléphone.'), [
       { label: 'Règles', value: 'rules' },
       { label: 'Abandonner', value: 'quit', kind: 'danger' },
@@ -595,13 +747,17 @@ export class App {
   rematch(lobby = false): void {
     const ctx = this.ctx;
     if (ctx.kind !== 'game') return;
+    if (ctx.sandbox) {
+      void this.sandboxRestart(false); // mode test : on garde réserve pleine et robots
+      return;
+    }
     const host = ctx.sessions[0];
     if (!host) {
       toast('Seul l’hôte peut lancer la revanche.', 'warn');
       return;
     }
     // L'hôte (joueur 0) impose les réglages des sorts.
-    host.startNewGame(undefined, spellConfig(), lobby && ctx.mode === 'online');
+    host.startNewGame(undefined, spellConfig(), lobby && ctx.mode === 'online', turnLimit(), resolveMode(gameModeSetting(), ctx.mode));
     this.ui = defaultUi();
     if (ctx.mode === 'local') {
       ctx.viewer = 0;
@@ -681,13 +837,21 @@ export class App {
 
 /** Texte court décrivant un coup (du point de vue de `session`, pour les noms). */
 export function describeTurn(e: TurnEntry, session?: PlayerSession): string {
+  if (e.action.kind === 'pass') return session?.state.sandbox ? 'passe son tour (mode test).' : 'a pris trop de temps, le tour passe.';
+  if (e.action.kind === 'shot' && e.result.kind === 'shot' && e.result.front !== undefined) return `${frontShotText(e.action.edge, e.result.front, e.result.ghosts).replace(/^Tir de face/, 'tir de face')}.`;
   if (e.action.kind === 'shot' && e.result.kind === 'shot') {
     const where = sameEdge(e.action.edge, e.result.exit) ? 'revient au départ' : `ressort en ${edgeLabel(e.result.exit)}`;
     const hit = e.result.colors.length ? `touché ${e.result.colors.map((c) => COLORS[c]?.name ?? c).join(', ')}` : 'rien touché';
-    return `tir ${edgeLabel(e.action.edge)}, ${where}, ${hit}.`;
+    const ghost = ghostNote(e.result.ghosts);
+    return `tir ${edgeLabel(e.action.edge)}, ${where}, ${hit}${ghost ? `, ${ghost}` : ''}.`;
   }
   if (e.result.kind === 'claim') {
     if (!e.result.ok) return 'déclaration fausse, tour perdu.';
+    if (e.result.shield && e.action.kind === 'claim') {
+      const c = e.action.claim;
+      const piece = `${COLORS[c.color]?.name ?? c.color} ${session?.catalog?.shapes[c.shape]?.name ?? c.shape}`;
+      return `bouclier touché sur la pièce ${piece} ; le tour ${RULES.correctClaimPassesTurn ? 'passe' : 'reste à l’auteur'}.`;
+    }
     if (e.result.eliminated) return 'déclaration juste, dernière pièce coulée : éliminé !';
     return RULES.correctClaimPassesTurn ? 'déclaration juste, pièce coulée ; le tour passe.' : 'déclaration juste, pièce coulée ; il rejoue.';
   }

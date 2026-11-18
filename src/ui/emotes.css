@@ -1,0 +1,83 @@
+/* Réactions émojis : bulles en haut à gauche (sans bloquer les clics) et panneau de choix. */
+.emote-bubbles {
+  position: fixed;
+  top: calc(var(--safe-top) + 64px);
+  left: calc(var(--safe-left) + 10px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  z-index: 120;
+  pointer-events: none;
+}
+.emote-bubble {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(70vw, 280px);
+  padding: 4px 12px 4px 4px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  box-shadow: var(--shadow-md);
+  opacity: 0;
+  transform: translateY(-6px) scale(0.96);
+  transition: opacity 220ms var(--ease), transform 220ms var(--ease);
+  pointer-events: none;
+}
+.emote-bubble.show {
+  opacity: 1;
+  transform: none;
+}
+.emote-dot {
+  flex: none;
+}
+.emote-name {
+  font-size: 0.85rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.emote-emoji {
+  font-size: 1.5rem;
+  line-height: 1;
+}
+.emote-btn {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+.emote-panel {
+  position: fixed;
+  top: calc(var(--safe-top) + 56px);
+  right: calc(var(--safe-right) + 8px);
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
+  padding: 6px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  z-index: 130;
+}
+.emote-pick {
+  width: 44px;
+  height: 44px;
+  font-size: 1.6rem;
+  line-height: 1;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+.emote-pick:active {
+  background: var(--paper-3);
+}
+@media (prefers-reduced-motion: reduce) {
+  .emote-bubble {
+    transition: opacity 120ms linear;
+    transform: none;
+  }
+}

@@ -9,6 +9,7 @@ import {
   COL_LABELS,
   GRID_SIZE,
   cellKey,
+  isGhostShape,
   pieceDef,
   placementParts,
   type Catalog,
@@ -27,11 +28,18 @@ export type PieceStyle = 'normal' | 'selected' | 'sunk' | 'guess' | 'ghost-ok' |
 
 export interface BoardPiece extends Placement {
   style?: PieceStyle;
+  /** Pièce blindée dont le bouclier est brisé (fissure). Le blindage lui-même vient du jeu (`armored`). */
+  cracked?: boolean;
 }
+
+/** Aspect blindé d'une pièce : plaque renforcée, ou plaque fissurée si le bouclier est brisé. */
+export type Armor = 'armored' | 'cracked';
 
 export interface EdgeShade {
   edge: Edge;
-  kind: 'in' | 'out' | 'in-last' | 'out-last' | 'both-last';
+  kind: 'in' | 'out' | 'in-last' | 'out-last' | 'both-last' | 'front' | 'front-last';
+  /** Tir de face (`front`, `front-last`) : distance en cases affichée dans la marge (rien si le tir n'a rien touché). */
+  dist?: number;
   /** Couleur du joueur auteur du tir (à 3 ou 4 joueurs, pour distinguer les tireurs). */
   color?: string;
 }
@@ -91,12 +99,12 @@ export function installPatternDefs(): void {
     s(
       'filter',
       { id: 'paper-shadow', x: '-20%', y: '-20%', width: '140%', height: '150%' },
-      s('feDropShadow', { dx: 0.25, dy: 0.5, stdDeviation: 0.45, 'flood-color': '#3b2f20', 'flood-opacity': 0.28 }),
+      s('feDropShadow', { dx: 0.25, dy: 0.5, stdDeviation: 0.45, 'flood-color': '#3b2f20', 'flood-opacity': 0.28, style: 'flood-color:var(--shadow-ink,#3b2f20)' }),
     ),
     s(
       'filter',
       { id: 'paper-lift', x: '-30%', y: '-30%', width: '160%', height: '170%' },
-      s('feDropShadow', { dx: 0.5, dy: 1.2, stdDeviation: 1, 'flood-color': '#3b2f20', 'flood-opacity': 0.3 }),
+      s('feDropShadow', { dx: 0.5, dy: 1.2, stdDeviation: 1, 'flood-color': '#3b2f20', 'flood-opacity': 0.3, style: 'flood-color:var(--shadow-ink,#3b2f20)' }),
     ),
   );
   const holder = s('svg', { id: 'bb-defs', width: 0, height: 0, 'aria-hidden': 'true', style: 'position:absolute' }, defs);
@@ -172,19 +180,24 @@ function darken(hex: string, k: number): string {
 }
 
 /** Dessine des parts (coordonnées en cases) colorées dans un <g>, décalé de (ox, oy) unités. */
-export function drawParts(parts: readonly Part[], colorId: string, style: PieceStyle, ox: number, oy: number): SVGGElement {
+export function drawParts(parts: readonly Part[], colorId: string, style: PieceStyle, ox: number, oy: number, ghost = false, armor?: Armor): SVGGElement {
   const color = COLORS[colorId] ?? { hex: '#999', letter: '?', pattern: 'dots' as PatternId, name: '?' };
   const { loops, diagonals } = outlineLoops(parts);
   const d = loops.map((l) => 'M' + l.map(([x, y]) => `${ox + x * U} ${oy + y * U}`).join('L') + 'Z').join('');
-  const g = s('g', { class: `piece piece-${style}` });
+  const g = s('g', { class: `piece piece-${style}${ghost ? ' piece-phantom' : ''}` });
   const body = s('g', { class: 'piece-body', filter: style === 'guess' ? undefined : style === 'selected' ? 'url(#paper-lift)' : 'url(#paper-shadow)' });
-  body.append(s('path', { d, fill: color.hex, class: 'piece-fill', 'fill-rule': 'nonzero' }));
+  // Rendu de la couleur : variable du thème (--piece-<couleur>), couleur d'origine du jeu en secours.
+  // Les traits (contour, miroir) sont l'aplat mélangé à du noir ; sans color-mix, l'attribut `stroke` s'applique.
+  const themed = Object.prototype.hasOwnProperty.call(COLORS, colorId);
+  const tone = themed ? `var(--piece-${colorId},${color.hex})` : color.hex;
+  const mix = (keep: string) => `stroke:color-mix(in srgb,${tone} var(${keep}),var(--edge-tone,#000))`;
+  body.append(s('path', { d, fill: color.hex, style: themed ? `fill:${tone}` : undefined, class: 'piece-fill', 'fill-rule': 'nonzero' }));
   body.append(s('path', { d, fill: `url(#pat-${color.pattern})`, class: 'piece-pattern' }));
   g.append(body);
-  g.append(s('path', { d, class: 'piece-edge', stroke: darken(color.hex, 0.35) }));
+  g.append(s('path', { d, class: 'piece-edge', stroke: darken(color.hex, 0.35), style: themed ? mix('--edge-keep') : undefined }));
   if (diagonals.length) {
     const dd = diagonals.map(([a, b]) => `M${ox + a[0] * U} ${oy + a[1] * U}L${ox + b[0] * U} ${oy + b[1] * U}`).join('');
-    g.append(s('path', { d: dd, class: 'piece-mirror', stroke: darken(color.hex, 0.5) }));
+    g.append(s('path', { d: dd, class: 'piece-mirror', stroke: darken(color.hex, 0.5), style: themed ? mix('--mirror-keep') : undefined }));
   }
   // lettre : au centre de la première case pleine, sinon dans la première demi-case
   const full = parts.find((p) => !p.corner);
@@ -200,18 +213,93 @@ export function drawParts(parts: readonly Part[], colorId: string, style: PieceS
     ly = poly.reduce((a, v) => a + v[1], 0) / poly.length;
     small = true;
   }
+  if (armor) g.append(armorDecor(parts, ox, oy, armor === 'cracked', { x: lx, y: ly }));
   g.append(s('text', { x: ox + lx * U, y: oy + ly * U, class: `piece-letter${small ? ' small' : ''}` }, color.letter));
+  return g;
+}
+
+// ---------- pièces blindées ----------
+
+/** Couleurs du blindage : variables de thème (`--armor-ink`, `--armor-light`), avec le rendu Papier en repli. */
+const ARMOR_INK = 'var(--armor-ink, #2a241c)';
+const ARMOR_LIGHT = 'var(--armor-light, #f6f0e2)';
+
+/** Point dans un polygone convexe (les parts sont des carrés ou des triangles). */
+function insideParts(x: number, y: number, parts: readonly Part[]): boolean {
+  return parts.some((p) => {
+    const poly = partPolygon(p);
+    let sign = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const cross = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+      if (Math.abs(cross) < 1e-9) continue;
+      const sg = cross > 0 ? 1 : -1;
+      if (sign === 0) sign = sg;
+      else if (sign !== sg) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * Blindage : bordure épaisse doublée d'un filet clair (double bordure), rivets aux coins
+ * convexes. Bouclier brisé (`cracked`) : bordure en pointillés, rivets retirés et fissure
+ * en zigzag au centre. Les traits sont en attributs (pas de feuille de style à charger) et
+ * assez gros pour rester lisibles sur un téléphone.
+ */
+function armorDecor(parts: readonly Part[], ox: number, oy: number, cracked: boolean, centre: { x: number; y: number }): SVGGElement {
+  const g = s('g', { class: `piece-armor${cracked ? ' cracked' : ''}`, 'pointer-events': 'none' });
+  const { loops } = outlineLoops(parts);
+  const d = loops.map((l) => 'M' + l.map(([x, y]) => `${ox + x * U} ${oy + y * U}`).join('L') + 'Z').join('');
+  g.append(s('path', { d, class: 'armor-plate', fill: 'none', stroke: ARMOR_INK, 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'stroke-dasharray': cracked ? '3 1.6' : undefined }));
+  g.append(s('path', { d, class: 'armor-rail', fill: 'none', stroke: ARMOR_LIGHT, 'stroke-width': 0.45, 'stroke-opacity': 0.9, 'stroke-dasharray': cracked ? '3 1.6' : undefined }));
+  if (!cracked) {
+    for (const loop of loops) {
+      const pts = loop.slice(0, -1); // le dernier point reboucle sur le premier
+      pts.forEach((v, i) => {
+        const prev = pts[(i + pts.length - 1) % pts.length];
+        const next = pts[(i + 1) % pts.length];
+        const ax = prev[0] - v[0];
+        const ay = prev[1] - v[1];
+        const bx = next[0] - v[0];
+        const by = next[1] - v[1];
+        const la = Math.hypot(ax, ay) || 1;
+        const lb = Math.hypot(bx, by) || 1;
+        let dx = ax / la + bx / lb;
+        let dy = ay / la + by / lb;
+        const len = Math.hypot(dx, dy);
+        if (len < 0.5) return; // bord droit : pas de rivet
+        dx /= len;
+        dy /= len;
+        // rivet seulement dans un coin convexe d'angle assez ouvert (le point décalé est dans la forme)
+        const off = 0.19;
+        const px = v[0] + dx * off * 1.4;
+        const py = v[1] + dy * off * 1.4;
+        if (Math.abs(ax * by - ay * bx) / (la * lb) < 0.9) return; // coin aigu (triangle) : trop petit
+        if (!insideParts(px, py, parts)) return;
+        g.append(s('circle', { cx: ox + px * U, cy: oy + py * U, r: 0.75, fill: ARMOR_LIGHT, stroke: ARMOR_INK, 'stroke-width': 0.35 }));
+      });
+    }
+  } else {
+    const cx = ox + centre.x * U;
+    const cy = oy + centre.y * U;
+    const crack = `M${cx - 3.2} ${cy - 4.2}l2.2 2.6l-1.8 1.4l2.6 2.4l-1.2 1.6l2.4 2.2`;
+    g.append(s('path', { d: crack, class: 'armor-crack-under', fill: 'none', stroke: ARMOR_LIGHT, 'stroke-width': 1.9, 'stroke-opacity': 0.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    g.append(s('path', { d: crack, class: 'armor-crack', fill: 'none', stroke: ARMOR_INK, 'stroke-width': 0.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+  }
   return g;
 }
 
 export function drawPiece(piece: BoardPiece, catalog: Catalog, ox: number, oy: number): SVGGElement {
   const def = pieceDef(piece.pieceId, catalog);
   if (!def) return s('g');
-  return drawParts(placementParts(piece, catalog), def.color, piece.style ?? 'normal', ox, oy);
+  const armor: Armor | undefined = def.armored === true ? (piece.cracked ? 'cracked' : 'armored') : undefined;
+  return drawParts(placementParts(piece, catalog), def.color, piece.style ?? 'normal', ox, oy, isGhostShape(catalog.shapes[def.shape]), armor);
 }
 
 /** Vignette SVG de parts, à échelle fixe (`cellPx` pixels par case). */
-export function partsThumb(parts: readonly Part[], colorId: string, cellPx = 12): SVGSVGElement {
+export function partsThumb(parts: readonly Part[], colorId: string, cellPx = 12, ghost = false, armored = false): SVGSVGElement {
   const w = Math.max(...parts.map((p) => p.c)) + 1;
   const hh = Math.max(...parts.map((p) => p.r)) + 1;
   const pad = 1.5;
@@ -222,13 +310,13 @@ export function partsThumb(parts: readonly Part[], colorId: string, cellPx = 12)
     width: Math.round(w * cellPx + (2 * pad * cellPx) / U),
     height: Math.round(hh * cellPx + (2 * pad * cellPx) / U),
   });
-  svg.append(drawParts(parts, colorId, 'normal', 0, 0));
+  svg.append(drawParts(parts, colorId, 'normal', 0, 0, ghost, armored ? 'armored' : undefined));
   return svg;
 }
 
 export function pieceThumb(pieceId: string, catalog: Catalog, rot: 0 | 1 | 2 | 3 = 0): SVGSVGElement {
   const def = pieceDef(pieceId, catalog)!;
-  return partsThumb(placementParts({ pieceId, r: 0, c: 0, rot }, catalog), def.color, 13);
+  return partsThumb(placementParts({ pieceId, r: 0, c: 0, rot }, catalog), def.color, 13, isGhostShape(catalog.shapes[def.shape]), def.armored === true);
 }
 
 // ---------- grille au crayon ----------
@@ -360,6 +448,21 @@ export function createBoard(opts: BoardOptions): BoardView {
           const mx = cx + toward[0] * (w / 2 - 2.2);
           const my = cy + toward[1] * (hh / 2 - 2.2);
           const last = shade.endsWith('last');
+          if (shade.startsWith('front')) {
+            // Tir de face : pastille avec la distance et petite flèche vers la grille (entrée seulement, pas de sortie)
+            const ax = toward[0];
+            const ay = toward[1];
+            const tipX = cx + ax * (w / 2 - 0.1);
+            const tipY = cy + ay * (hh / 2 - 0.1);
+            const bx = tipX - ax * 1.3;
+            const by = tipY - ay * 1.3;
+            const arrow = `${tipX},${tipY} ${bx + ay * 1.2},${by + ax * 1.2} ${bx - ay * 1.2},${by - ax * 1.2}`;
+            const fill = sh.color && !last ? `fill:${sh.color}` : undefined;
+            gut.append(s('polygon', { points: arrow, class: `mark-front${last ? ' last' : ''}`, style: fill }));
+            gut.append(s('circle', { cx: mx - ax * 0.2, cy: my - ay * 0.2, r: 2, class: `mark-front${last ? ' last' : ''}`, style: fill }));
+            gut.append(s('text', { x: mx - ax * 0.2, y: my - ay * 0.2, class: 'mark-front-num' }, sh.dist ? String(sh.dist) : '–'));
+            continue;
+          }
           if (shade.startsWith('in') || shade === 'both-last') gut.append(s('circle', { cx: mx, cy: my, r: 1.1, class: `mark-in${last ? ' last' : ''}`, style: sh.color && !last ? `fill:${sh.color}` : undefined }));
           if (shade.startsWith('out') || shade === 'both-last') gut.append(s('circle', { cx: mx, cy: my, r: 1.9, class: `mark-out${last ? ' last' : ''}`, style: sh.color && !last ? `stroke:${sh.color}` : undefined }));
         }
