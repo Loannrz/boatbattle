@@ -4,7 +4,7 @@
  */
 
 import { RULES, type Rules } from '../config/rules';
-import { GRID_SIZE, cellKey, inBounds, rotateParts, rotationCount, type Cell, type Corner, type Part, type Rotation } from './geometry';
+import { cellKey, inBounds, rotateParts, rotationCount, type Cell, type Corner, type Part, type Rotation } from './geometry';
 import { isGhostShape, pieceDef, type Catalog } from './pieces';
 
 /** Une pièce posée : `r`,`c` = case en haut à gauche de la forme après rotation. */
@@ -67,6 +67,7 @@ export interface PlacementError {
  * Valide un ensemble de pièces posées. Une case ne peut contenir qu'une pièce
  * (même deux demi-cases complémentaires de pièces différentes sont refusées).
  * @param requireAll si vrai, toutes les pièces du jeu doivent être posées (bouton "Prêt").
+ * @param size côté de la grille ; par défaut celui du jeu de la partie (catalog.size).
  */
 export function validatePlacement(
   placements: readonly Placement[],
@@ -74,7 +75,7 @@ export function validatePlacement(
   options: { rules?: Rules; requireAll?: boolean; size?: number } = {},
 ): PlacementError[] {
   const rules = options.rules ?? RULES;
-  const size = options.size ?? GRID_SIZE;
+  const size = options.size ?? catalog.size;
   const errors: PlacementError[] = [];
   const owner = new Map<string, string>();
   const seen = new Set<string>();
@@ -134,9 +135,9 @@ export function validatePlacement(
 
 /**
  * Grille d'occupation à partir des pièces posées. Les pièces de `removed` (coulées)
- * sont ignorées. Suppose un placement valide.
+ * sont ignorées. Suppose un placement valide. Taille : celle du jeu de la partie, sauf mention.
  */
-export function buildGrid(placements: readonly Placement[], catalog: Catalog, removed: ReadonlySet<string> = new Set(), size = GRID_SIZE): Grid {
+export function buildGrid(placements: readonly Placement[], catalog: Catalog, removed: ReadonlySet<string> = new Set(), size = catalog.size): Grid {
   const grid: Grid = Array.from({ length: size }, () => Array<Occupant | null>(size).fill(null));
   for (const p of placements) {
     if (removed.has(p.pieceId)) continue;
@@ -158,7 +159,7 @@ export function tryRandomPlacement(
   options: { rules?: Rules; size?: number; random?: () => number; attempts?: number } = {},
 ): Placement[] | null {
   const rules = options.rules ?? RULES;
-  const size = options.size ?? GRID_SIZE;
+  const size = options.size ?? catalog.size;
   const rnd = options.random ?? Math.random;
   const attempts = options.attempts ?? 60;
   const shapeOf = (id: string) => catalog.shapes[pieceDef(id, catalog)!.shape];
@@ -207,7 +208,9 @@ export function tryRandomPlacement(
 }
 
 export function randomPlacement(catalog: Catalog, options: Parameters<typeof tryRandomPlacement>[1] = {}): Placement[] {
-  const res = tryRandomPlacement(catalog, options);
+  // Repli : le tirage à graine fixe de catalogFits, qui a validé ce jeu, réussit forcément
+  // (utile sur une petite grille presque pleine, où le tirage normal peut échouer).
+  const res = tryRandomPlacement(catalog, options) ?? tryRandomPlacement(catalog, { ...options, random: seededRandom(12345), attempts: 80 });
   if (!res) throw new Error('Impossible de placer les pièces au hasard');
   return res;
 }
@@ -221,7 +224,7 @@ export function seededRandom(seed: number): () => number {
   };
 }
 
-/** Le jeu tient-il sur la grille ? (recherche aléatoire déterministe) */
+/** Le jeu tient-il sur sa grille (catalog.size) ? (recherche aléatoire déterministe) */
 export function catalogFits(catalog: Catalog, rules: Rules = RULES): boolean {
   return tryRandomPlacement(catalog, { rules, random: seededRandom(12345), attempts: 80 }) !== null;
 }

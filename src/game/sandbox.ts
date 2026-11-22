@@ -10,7 +10,6 @@
  */
 
 import {
-  GRID_SIZE,
   SPELL_IDS,
   catalogOf,
   placementCells,
@@ -227,7 +226,7 @@ export class Sandbox {
     const target = targets[Math.floor(Math.random() * targets.length)];
     const done = bot.state.log.filter((e) => e.by === bot.state.me && e.target === target && e.action.kind === 'shot').map((e) => (e.action as { edge: Edge }).edge);
     const all: Edge[] = [];
-    for (const side of ['top', 'bottom', 'left', 'right'] as Side[]) for (let k = 0; k < GRID_SIZE; k++) all.push({ side, index: k });
+    for (const side of ['top', 'bottom', 'left', 'right'] as Side[]) for (let k = 0; k < bot.gridSize; k++) all.push({ side, index: k });
     const fresh = all.filter((e) => !done.some((d) => sameEdge(d, e)));
     const pool = fresh.length ? fresh : all;
     if (!bot.shoot(pool[Math.floor(Math.random() * pool.length)], target)) bot.sandboxPass();

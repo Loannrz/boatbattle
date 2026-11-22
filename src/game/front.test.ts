@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLASSIC_SET } from '../config/pieces';
 import { COLOR_IDS } from '../config/pieces';
-import { DEFAULT_SPELL_CONFIG, GRID_SIZE, ammoLeft, buildGrid, catalogOf, randomPlacement, seededRandom, traceFront, type Edge, type Side } from '../engine';
+import { DEFAULT_SPELL_CONFIG, DEFAULT_GRID_SIZE, ammoLeft, buildGrid, catalogOf, randomPlacement, seededRandom, traceFront, type Edge, type Side } from '../engine';
 import { frontShotText } from '../ui/spellText';
 import { isValidAction, isValidResult, isValidTurn, type PlayerIndex } from './protocol';
 import { PlayerSession, freshState, newGameId, type SessionEvent } from './session';
@@ -47,7 +47,7 @@ function edgeThatHits(target: PlayerSession, skip = 0): { edge: Edge; hit: NonNu
   const grid = buildGrid(target.state.placement, cat);
   let seen = 0;
   for (const side of ['top', 'bottom', 'left', 'right'] as Side[])
-    for (let index = 0; index < GRID_SIZE; index++) {
+    for (let index = 0; index < DEFAULT_GRID_SIZE; index++) {
       const hit = traceFront(grid, { side, index }).hit;
       if (hit && seen++ >= skip) return { edge: { side, index }, hit };
     }
@@ -103,8 +103,8 @@ describe('Tir de face : session', () => {
     const { sessions: [a, b] } = await game(2);
     const grid = buildGrid(b.state.placement, cat);
     let empty: Edge | null = null;
-    for (let i = 0; i < GRID_SIZE && !empty; i++) if (!traceFront(grid, { side: 'top', index: i }).hit) empty = { side: 'top', index: i };
-    for (let i = 0; i < GRID_SIZE && !empty; i++) if (!traceFront(grid, { side: 'left', index: i }).hit) empty = { side: 'left', index: i };
+    for (let i = 0; i < DEFAULT_GRID_SIZE && !empty; i++) if (!traceFront(grid, { side: 'top', index: i }).hit) empty = { side: 'top', index: i };
+    for (let i = 0; i < DEFAULT_GRID_SIZE && !empty; i++) if (!traceFront(grid, { side: 'left', index: i }).hit) empty = { side: 'left', index: i };
     expect(empty).toBeTruthy(); // placement fixé par graine : une ligne vide doit exister (sinon le test ne vérifie rien)
     if (!empty) return;
     a.state.spells.push('front');
@@ -266,13 +266,13 @@ describe('Tir de face : protocole', () => {
     expect(isValidAction({ kind: 'shot', edge, front: 1 })).toBe(false);
   });
 
-  it('résultat : couleur de la palette, distance entière de 1 à GRID_SIZE, ou null', () => {
+  it('résultat : couleur de la palette, distance entière de 1 à DEFAULT_GRID_SIZE, ou null', () => {
     const ok = (front: unknown) => isValidResult({ kind: 'shot', exit: edge, colors: [], front });
     expect(ok({ color, dist: 1 })).toBe(true);
-    expect(ok({ color, dist: GRID_SIZE })).toBe(true);
+    expect(ok({ color, dist: DEFAULT_GRID_SIZE })).toBe(true);
     expect(ok(null)).toBe(true);
     expect(ok({ color, dist: 0 })).toBe(false);
-    expect(ok({ color, dist: GRID_SIZE + 1 })).toBe(false);
+    expect(ok({ color, dist: DEFAULT_GRID_SIZE + 1 })).toBe(false);
     expect(ok({ color, dist: 2.5 })).toBe(false);
     expect(ok({ color: 'inconnue', dist: 2 })).toBe(false);
     expect(ok({ color: '__proto__', dist: 2 })).toBe(false);

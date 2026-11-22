@@ -6,11 +6,12 @@
 
 import './tutorial.css';
 import { COLORS } from '../../config/pieces';
-import { GRID_SIZE, cellKey, cellLabel, edgeLabel, pieceDef, placementParts, sameEdge, spellDef, type Cell, type Edge, type Placement, type Side } from '../../engine';
+import { cellKey, cellLabel, edgeLabel, pieceDef, placementParts, sameEdge, spellDef, type Cell, type Edge, type Placement, type Side } from '../../engine';
 import {
   FLAT_STEPS,
   LESSONS,
   TUTORIAL_CATALOG,
+  TUTORIAL_GRID_SIZE,
   aimHint,
   applyMark,
   castReveal,
@@ -37,6 +38,7 @@ import {
 import { loadHistory } from '../../game/history';
 import type { App } from '../app';
 import { createBoard, edgeAt, type BoardPiece, type EdgeShade, type Overlay } from '../boardView';
+import { applyDrag, attachMarkDrag } from '../markDrag';
 import { confirmBox, h, icon, toast } from '../dom';
 import { ICONS } from '../icons';
 import { pieceColorCss } from '../themes';
@@ -68,7 +70,7 @@ const TOOLS: { id: Tool; label: string; ic: string }[] = [
 
 function stepEdge(e: Edge | null, delta: number): Edge {
   if (!e) return { side: 'top', index: 0 };
-  return { side: e.side, index: (e.index + delta + GRID_SIZE) % GRID_SIZE };
+  return { side: e.side, index: (e.index + delta + TUTORIAL_GRID_SIZE) % TUTORIAL_GRID_SIZE };
 }
 
 /** Marges de tirs comme dans le jeu : point = entrée, rond = sortie, en rouge pour le dernier tir. */
@@ -168,7 +170,7 @@ export function renderTutorial(onExit: () => void): HTMLElement {
 
   function shootArea(): HTMLElement[] {
     const s = step();
-    const board = createBoard({
+    const board = createBoard({ size: TUTORIAL_GRID_SIZE,
       catalog: CAT,
       gutter: 'buttons',
       label: 'Grille du tutoriel : touche un bord pour viser. Au clavier : flèches pour choisir, Entrée pour tirer.',
@@ -182,7 +184,7 @@ export function renderTutorial(onExit: () => void): HTMLElement {
     board.svg.setAttribute('tabindex', '0');
     board.svg.addEventListener('click', (ev) => {
       const c = board.rawCellAt(ev.clientX, ev.clientY);
-      const picked = c && edgeAt(c);
+      const picked = c && edgeAt(c, TUTORIAL_GRID_SIZE);
       if (!picked) return;
       edge = picked;
       render();
@@ -350,7 +352,7 @@ export function renderTutorial(onExit: () => void): HTMLElement {
         },
       });
     } else {
-      const board = createBoard({
+      const board = createBoard({ size: TUTORIAL_GRID_SIZE,
         catalog: CAT,
         gutter: 'labels',
         label: 'Carnet du tutoriel : touche une case pour la marquer',
@@ -359,9 +361,30 @@ export function renderTutorial(onExit: () => void): HTMLElement {
         marks: lab.marks,
         edgeShades: shotShades(lab.shots),
       });
+      if (tool !== 'shapes') {
+        const covered = (g: Placement, erased: ReadonlySet<string>) => placementParts(g, CAT).some((c) => erased.has(cellKey(c)));
+        attachMarkDrag(board, {
+          tool,
+          marks: lab.marks,
+          piecesWithout: (erased) => [...sunkPieces(), ...guessPieces().filter((g) => !covered(g, erased))],
+          setDragging: (d) => {
+            dragging = d;
+            if (!d && pendingRender) {
+              pendingRender = false;
+              render();
+            }
+          },
+          onCommit: (r) => {
+            lab = { ...lab, marks: applyDrag(lab.marks, r), guesses: r.erased.size ? lab.guesses.filter((g) => !covered(g, r.erased)) : lab.guesses };
+            if (s.kind === 'mark' && stepDone(s, lab) && !reached.has(s.id)) note = { kind: 'ok', title: 'Bien joué', text: s.after };
+            settle();
+            render();
+          },
+        });
+      }
       board.svg.addEventListener('click', (ev) => {
         const c = board.rawCellAt(ev.clientX, ev.clientY);
-        if (!c || c.r < 0 || c.c < 0 || c.r >= GRID_SIZE || c.c >= GRID_SIZE) return;
+        if (!c || c.r < 0 || c.c < 0 || c.r >= TUTORIAL_GRID_SIZE || c.c >= TUTORIAL_GRID_SIZE) return;
         lab = applyMark(lab, c, tool as Mark | 'erase');
         if (s.kind === 'mark' && stepDone(s, lab) && !reached.has(s.id)) note = { kind: 'ok', title: 'Bien joué', text: s.after };
         settle();
@@ -414,10 +437,10 @@ export function renderTutorial(onExit: () => void): HTMLElement {
           : { kind: 'cells', tone: 'empty', cells: [lab.reveal.cell] },
       );
     }
-    const board = createBoard({ catalog: CAT, gutter: 'labels', label: 'Grille du tutoriel : touche une case pour la viser avec le sort', className: 'notes-board', pieces: [], overlays });
+    const board = createBoard({ size: TUTORIAL_GRID_SIZE, catalog: CAT, gutter: 'labels', label: 'Grille du tutoriel : touche une case pour la viser avec le sort', className: 'notes-board', pieces: [], overlays });
     board.svg.addEventListener('click', (ev) => {
       const c = board.rawCellAt(ev.clientX, ev.clientY);
-      if (!c || c.r < 0 || c.c < 0 || c.r >= GRID_SIZE || c.c >= GRID_SIZE) return;
+      if (!c || c.r < 0 || c.c < 0 || c.r >= TUTORIAL_GRID_SIZE || c.c >= TUTORIAL_GRID_SIZE) return;
       cell = c;
       render();
     });
@@ -452,7 +475,7 @@ export function renderTutorial(onExit: () => void): HTMLElement {
 
   function readArea(s: Extract<Step, { kind: 'read' }>): HTMLElement[] {
     const overlays: Overlay[] = s.id === 'sorts-quoi' ? [...demoOverlays('reveal'), ...demoOverlays('radar')] : [];
-    const board = createBoard({ catalog: CAT, gutter: 'labels', label: 'Grille d’exemple', className: 'notes-board', pieces: [], overlays });
+    const board = createBoard({ size: TUTORIAL_GRID_SIZE, catalog: CAT, gutter: 'labels', label: 'Grille d’exemple', className: 'notes-board', pieces: [], overlays });
     const legend = s.id === 'sorts-quoi' ? h('p', { class: 'muted small' }, 'Exemples : Révélation montre une case, Radar compte les cases occupées d’une ligne.') : null;
     return [board.root, legend as HTMLElement];
   }

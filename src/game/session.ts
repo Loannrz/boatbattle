@@ -18,7 +18,7 @@
 
 import { RULES } from '../config/rules';
 import { SPELL_IDS, spellsFor } from '../engine/spells';
-import { isValidSpellAction, SHUFFLE_MAX } from './protocol';
+import { isValidAction, isValidResult, isValidSpellAction, SHUFFLE_MAX } from './protocol';
 import {
   MAX_PLAYERS,
   alivePlayersAt,
@@ -28,6 +28,7 @@ import {
   buildGrid,
   catalogOf,
   checkClaim,
+  gridSizeOf,
   pieceDef,
   blockCells,
   cellKey,
@@ -807,7 +808,7 @@ export class PlayerSession {
 
   /** Classement final ou provisoire : survivants d'abord, puis éliminés du dernier au premier. */
   get ranking(): PlayerIndex[] {
-    return rankingOf(this.state.gameMode, this.state.log, this.state.players.length);
+    return rankingOf(this.state.gameMode, this.state.log, this.state.players.length, this.gridSize);
   }
 
   /** Pièces ajoutées en cours de partie par le sort Renfort (à la grille du joueur `owner`). */
@@ -851,6 +852,14 @@ export class PlayerSession {
     return [...catalogOf(set).pieces, ...this.extras.filter((x) => x.owner === owner).map((x) => x.def)];
   }
 
+  /**
+   * Côté de la grille de la partie : celui du jeu de pièces accepté (ou proposé par l'hôte, en
+   * attendant la réponse), 10 sans jeu. Tous les joueurs ont le même, car il entre dans l'empreinte du jeu.
+   */
+  get gridSize(): number {
+    return gridSizeOf(this.state.pieceSet ?? this.state.proposedSet);
+  }
+
   get mySetHash(): string | null {
     return this.state.pieceSet ? setHash(this.state.pieceSet) : null;
   }
@@ -879,7 +888,7 @@ export class PlayerSession {
   /** Fin de partie selon le mode (dernier à flot, course, munitions épuisées). */
   get outcome() {
     const s = this.state;
-    return outcomeOf(s.gameMode, s.log, this.playerCount);
+    return outcomeOf(s.gameMode, s.log, this.playerCount, this.gridSize);
   }
 
   /** Mode de jeu de la partie. */
@@ -891,7 +900,7 @@ export class PlayerSession {
 
   /** Tirs laser qu'il me reste (ou qu'il reste à `p`) : Munitions limitées seulement, sinon null. */
   ammoOf(p: PlayerIndex = this.state.me): number | null {
-    return this.state.gameMode === 'ammo' ? ammoLeft(this.state.log, p) : null;
+    return this.state.gameMode === 'ammo' ? ammoLeft(this.state.log, p, this.gridSize) : null;
   }
 
   /** Comment ce tour s'affiche pour moi (Brouillard). */
@@ -938,7 +947,7 @@ export class PlayerSession {
   /** Munitions limitées : ai-je encore quelque chose à faire (tir, sort, déclaration) ? */
   private hasPossibleAction(): boolean {
     const s = this.state;
-    if (ammoLeft(s.log, s.me) > 0) return true;
+    if (ammoLeft(s.log, s.me, this.gridSize) > 0) return true;
     if (s.spells.some((id) => this.spellBlocked(id) === null)) return true;
     return this.hasUntriedGuess();
   }
@@ -946,7 +955,7 @@ export class PlayerSession {
   /** Munitions limitées : passer mon tour (permis seulement sans munitions). */
   pass(): boolean {
     const s = this.state;
-    if (s.gameMode !== 'ammo' || ammoLeft(s.log, s.me) > 0) return false;
+    if (s.gameMode !== 'ammo' || ammoLeft(s.log, s.me, this.gridSize) > 0) return false;
     return this.act({ kind: 'spell', spell: 'self', opt: 'pass' }, s.me);
   }
 
@@ -1187,17 +1196,21 @@ export class PlayerSession {
    * du lanceur) : l'action porte `front: true`.
    */
   shoot(edge: Edge, target: PlayerIndex = this.opp): boolean {
-    return this.act(this.frontArmed ? { kind: 'shot', edge, front: true } : { kind: 'shot', edge }, target);
+    const action: Action = this.frontArmed ? { kind: 'shot', edge, front: true } : { kind: 'shot', edge };
+    if (!isValidAction(action, this.gridSize)) return false; // bord hors de la grille de la partie : jamais envoyé
+    return this.act(action, target);
   }
 
   claim(claim: Claim, target: PlayerIndex = this.opp): boolean {
-    return this.act({ kind: 'claim', claim }, target);
+    const action: Action = { kind: 'claim', claim };
+    if (!isValidAction(action, this.gridSize)) return false; // case hors de la grille de la partie : jamais envoyée
+    return this.act(action, target);
   }
 
   private act(action: Action, target: PlayerIndex): boolean {
     const s = this.state;
     if (!this.isMyTurn || s.pending) return false;
-    if (s.gameMode === 'ammo' && lasersIn(action) > ammoLeft(s.log, s.me)) return false; // Munitions limitées : pas de tir sans munitions
+    if (s.gameMode === 'ammo' && lasersIn(action) > ammoLeft(s.log, s.me, this.gridSize)) return false; // Munitions limitées : pas de tir sans munitions
     const own = isOwnAction(action);
     if (own) target = s.me;
     else if (this.targetBlocked(target)) return false;
@@ -1293,7 +1306,7 @@ export class PlayerSession {
   }
 
   private receiveMessage(raw: unknown, from: PlayerIndex): void {
-    const msg = parseMessage(raw);
+    const msg = parseMessage(raw, this.gridSize);
     if (!msg) {
       this.reportUnknownMode(raw);
       return;
@@ -1522,6 +1535,8 @@ export class PlayerSession {
   private turnError(turn: PublicTurn): string | null {
     const s = this.state;
     const n = turn.n;
+    // Positions (cases, bords, lignes, distances) à vérifier contre la grille de CETTE partie.
+    if (!isValidAction(turn.action, this.gridSize) || !isValidResult(turn.result, this.gridSize)) return 'position hors de la grille';
     if (turn.by !== this.attackerOf(n)) return 'mauvais joueur';
     if (turn.by >= this.playerCount || turn.target >= this.playerCount) return 'joueur inconnu';
     const alive = alivePlayersAt(s.log, n, this.playerCount);
@@ -1556,14 +1571,14 @@ export class PlayerSession {
     // Tir de face : seulement juste après un Tir de face lancé par le même joueur, dans ce tour
     if (turn.action.kind === 'shot' && turn.action.front && !frontArmedAt(s.log, n, turn.by)) return 'tir de face sans sort armé';
     // Munitions limitées : le Tir de face compte pour 1 tir (comme spellBlocked)
-    if (turn.action.kind === 'spell' && turn.action.spell === 'front' && s.gameMode === 'ammo' && ammoLeft(s.log, turn.by) < 1) return 'plus assez de munitions';
+    if (turn.action.kind === 'spell' && turn.action.spell === 'front' && s.gameMode === 'ammo' && ammoLeft(s.log, turn.by, this.gridSize) < 1) return 'plus assez de munitions';
     // Règles du mode de jeu
     if (turn.action.kind === 'pass') {
       // tour passé par le chrono (ou le mode test) : déjà validé plus haut, toujours permis
     } else if (isPass(turn)) {
       if (s.gameMode !== 'ammo') return 'passage interdit dans ce mode';
-      if (ammoLeft(s.log, turn.by) > 0) return 'passage alors qu’il reste des munitions';
-    } else if (s.gameMode === 'ammo' && lasersIn(turn.action) > ammoLeft(s.log, turn.by)) return 'plus assez de munitions';
+      if (ammoLeft(s.log, turn.by, this.gridSize) > 0) return 'passage alors qu’il reste des munitions';
+    } else if (s.gameMode === 'ammo' && lasersIn(turn.action) > ammoLeft(s.log, turn.by, this.gridSize)) return 'plus assez de munitions';
     return null;
   }
 
@@ -1796,6 +1811,7 @@ export class PlayerSession {
     const cat = this.catalog!;
     const target = s.me;
     const grid = buildGrid(s.placement, cat, RULES.sunkPiecesAreRemoved ? sunk : new Set<string>());
+    const size = cat.size;
     const done = (r: Omit<SpellResult, 'kind' | 'spell'>, secret?: TurnEntry['secret']): TurnEntry => ({ n, by, target, action: a, result: { kind: 'spell', spell: a.spell, ...r }, secret });
     const scan = (cells: { r: number; c: number }[]) => done({ count: occupiedCells(grid, cells).length, colors: colorsIn(grid, cat, cells) });
     switch (a.spell) {
@@ -1805,15 +1821,15 @@ export class PlayerSession {
         return done({ occ: !!col, colors: col ? [col] : [] });
       }
       case 'radar':
-        return done({ count: occupiedCells(grid, lineCells(a.axis ?? 'row', a.index ?? 0)).length });
+        return done({ count: occupiedCells(grid, lineCells(a.axis ?? 'row', a.index ?? 0, size)).length });
       case 'prisme':
-        return done({ colors: colorsIn(grid, cat, lineCells(a.axis ?? 'row', a.index ?? 0)) });
+        return done({ colors: colorsIn(grid, cat, lineCells(a.axis ?? 'row', a.index ?? 0, size)) });
       case 'sonar':
-        return scan(zoneCells(a.r ?? 0, a.c ?? 0));
+        return scan(zoneCells(a.r ?? 0, a.c ?? 0, size));
       case 'diag':
-        return done({ count: occupiedCells(grid, diagCells(a.opt as DiagName)).length });
+        return done({ count: occupiedCells(grid, diagCells(a.opt as DiagName, size)).length });
       case 'half':
-        return done({ count: occupiedCells(grid, halfCells(a.opt as HalfName)).length });
+        return done({ count: occupiedCells(grid, halfCells(a.opt as HalfName, size)).length });
       case 'colorscan': {
         let count = 0;
         for (let r = 0; r < grid.length; r++) for (let c = 0; c < grid[r].length; c++) if (cellColor(grid, cat, { r, c }) === a.color) count++;
@@ -1833,15 +1849,15 @@ export class PlayerSession {
         return done({ shots: shot.shots }, { hits: shot.hits, path: shot.paths[0] ?? [], paths: shot.paths });
       }
       case 'loupe':
-        return done({ cells: blockCells(a.r ?? 0, a.c ?? 0).map((cell) => ({ ...cell, color: cellColor(grid, cat, cell) })) });
+        return done({ cells: blockCells(a.r ?? 0, a.c ?? 0, size).map((cell) => ({ ...cell, color: cellColor(grid, cat, cell) })) });
       case 'histo': {
-        const counts = Array.from({ length: grid.length }, (_, i) => occupiedCells(grid, lineCells(a.opt === 'col' ? 'col' : 'row', i)).length);
+        const counts = Array.from({ length: size }, (_, i) => occupiedCells(grid, lineCells(a.opt === 'col' ? 'col' : 'row', i, size)).length);
         return done({ counts });
       }
       case 'ring':
-        return done({ count: occupiedCells(grid, ringCells()).length });
+        return done({ count: occupiedCells(grid, ringCells(size)).length });
       case 'center':
-        return done({ count: occupiedCells(grid, centerCells()).length });
+        return done({ count: occupiedCells(grid, centerCells(size)).length });
       case 'spy':
         return done({ count: Math.min(s.spells.length, 1000) });
       case 'sabotage':
@@ -1945,10 +1961,10 @@ export class PlayerSession {
     if (id === 'front') {
       if (this.frontArmed) return 'Ton tir de face est déjà armé : tire.';
       if (this.aliveOpponents.length === 0) return 'Plus personne à viser.';
-      if (s.gameMode === 'ammo' && ammoLeft(s.log, s.me) < 1) return 'Pas assez de munitions : le tir de face compte pour 1 tir.';
+      if (s.gameMode === 'ammo' && ammoLeft(s.log, s.me, this.gridSize) < 1) return 'Pas assez de munitions : le tir de face compte pour 1 tir.';
     }
     if (def.param === 'player' && this.whoChoices(id).length === 0) return 'Aucun joueur à désigner utilement.';
-    if (s.gameMode === 'ammo' && laserCostOfSpell(id) > ammoLeft(s.log, s.me)) return `Pas assez de munitions : ce sort tire ${laserCostOfSpell(id)} lasers.`;
+    if (s.gameMode === 'ammo' && laserCostOfSpell(id) > ammoLeft(s.log, s.me, this.gridSize)) return `Pas assez de munitions : ce sort tire ${laserCostOfSpell(id)} lasers.`;
     return null;
   }
 
@@ -2002,14 +2018,14 @@ export class PlayerSession {
       if (!placed || !rdef) return false;
       // Les autres voient les cases où la pièce avait été coulée (ils la retirent de leur carnet).
       action = { kind: 'spell', spell: 'revive', shape: rdef.shape, color: rdef.color, cells: placementParts(placed, this.catalog!) };
-      if (!isValidSpellAction(action as unknown as Record<string, unknown>)) return false;
+      if (!isValidSpellAction(action as unknown as Record<string, unknown>, this.gridSize)) return false;
       // Elle revient TOUJOURS à un emplacement libre tiré au hasard (rotation comprise), que personne ne connaît.
       const spot = randomSpot(this.alivePlacement(), this.catalog!, reviveId, () => this.random());
       if (!spot) return false;
       newSpot = spot;
     } else {
       action = { ...params, kind: 'spell', spell: id } as SpellAction;
-      if (!isValidSpellAction(action as unknown as Record<string, unknown>)) return false;
+      if (!isValidSpellAction(action as unknown as Record<string, unknown>, this.gridSize)) return false;
       if (def.param === 'player') {
         const who = action.who;
         if (who === undefined || !this.whoChoices(id).includes(who)) return false;

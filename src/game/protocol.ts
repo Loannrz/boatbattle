@@ -12,13 +12,17 @@
  *
  * Tout message reçu est considéré comme non fiable : forme vérifiée champ par champ,
  * clés de dictionnaires vérifiées avec hasOwn (refus de "__proto__", "constructor"…).
+ *
+ * Taille de grille : chaque position (case, bord, ligne, distance) est vérifiée contre le côté
+ * de la grille de la partie (`size`, lu dans le jeu de pièces). La session passe toujours sa
+ * taille ; la valeur par défaut DEFAULT_GRID_SIZE ne sert qu'aux anciens journaux et aux tests.
  */
 
 import { COLORS, COLOR_IDS } from '../config/pieces';
 import { RULES } from '../config/rules';
 import { catalogFits } from '../engine/board';
-import { CORNERS, GRID_SIZE, isValidEdge, type Edge, type Part } from '../engine/geometry';
-import { LIMITS, hasOwn, hashString, pieceSetErrors, type PieceSet } from '../engine/pieces';
+import { CORNERS, DEFAULT_GRID_SIZE, isValidEdge, type Edge, type Part } from '../engine/geometry';
+import { LIMITS, gridSizeOf, hasOwn, hashString, pieceSetErrors, type PieceSet } from '../engine/pieces';
 import { DIAGS, HALVES, SPELL_IDS, sanitizeSpellConfig, spellDef, type SpellConfig } from '../engine/spells';
 import type { Claim } from '../engine/claim';
 import { MAX_PLAYERS, type PlayerIndex } from '../engine/turns';
@@ -28,7 +32,8 @@ import { isEmoteId } from './emotes';
 
 export type { PlayerIndex };
 
-export const PROTOCOL_VERSION = 5;
+/** 6 : taille de grille réglable (champ `gridSize` du jeu de pièces, positions validées selon la taille). */
+export const PROTOCOL_VERSION = 6;
 
 /** Tempête : nombre maximum de pièces déplacées (dans l'empreinte : changer la valeur change les règles). */
 export const SHUFFLE_MAX = 3;
@@ -39,7 +44,7 @@ export const SHUFFLE_MAX = 3;
  * Deux téléphones dont l'empreinte diffère ne peuvent pas jouer ensemble.
  * (Le jeu de pièces a sa propre empreinte, comparée lors de l'acceptation.)
  */
-export const ENGINE_VERSION = 5;
+export const ENGINE_VERSION = 6;
 export function appFingerprint(): string {
   return hashString(JSON.stringify({ p: PROTOCOL_VERSION, e: ENGINE_VERSION, rules: RULES, colors: COLORS, players: MAX_PLAYERS, spells: SPELL_IDS, modes: MODES.map((m) => m.id), modeParams: MODE_PARAMS, turnLimits: TURN_LIMITS, shuffleMax: SHUFFLE_MAX }));
 }
@@ -190,11 +195,11 @@ const isHash = (x: unknown): x is string => typeof x === 'string' && /^[0-9a-f]{
 const isColor = (x: unknown): x is string => typeof x === 'string' && hasOwn(COLORS, x);
 const cleanName = (x: unknown) => (typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 40) : '');
 
-export function isValidPart(p: unknown): p is Part {
-  return isObj(p) && isInt(p.r, 0, GRID_SIZE - 1) && isInt(p.c, 0, GRID_SIZE - 1) && (p.corner === undefined || CORNERS.includes(p.corner as never));
+export function isValidPart(p: unknown, size: number = DEFAULT_GRID_SIZE): p is Part {
+  return isObj(p) && isInt(p.r, 0, size - 1) && isInt(p.c, 0, size - 1) && (p.corner === undefined || CORNERS.includes(p.corner as never));
 }
 
-export function isValidClaim(c: unknown): c is Claim {
+export function isValidClaim(c: unknown, size: number = DEFAULT_GRID_SIZE): c is Claim {
   return (
     isObj(c) &&
     isColor(c.color) &&
@@ -202,11 +207,11 @@ export function isValidClaim(c: unknown): c is Claim {
     Array.isArray(c.cells) &&
     c.cells.length > 0 &&
     c.cells.length <= LIMITS.maxShapeParts &&
-    c.cells.every(isValidPart)
+    c.cells.every((p) => isValidPart(p, size))
   );
 }
 
-export function isValidSpellAction(a: Record<string, unknown>): boolean {
+export function isValidSpellAction(a: Record<string, unknown>, size: number = DEFAULT_GRID_SIZE): boolean {
   if (typeof a.spell !== 'string') return false;
   if (a.spell === 'self' || a.spell === 'hidden') return true;
   const def = spellDef(a.spell);
@@ -215,18 +220,18 @@ export function isValidSpellAction(a: Record<string, unknown>): boolean {
     case 'none':
       return a.spell !== 'shuffle' || a.count === undefined || isInt(a.count, 1, SHUFFLE_MAX);
     case 'cell':
-      return isInt(a.r, 0, GRID_SIZE - 1) && isInt(a.c, 0, GRID_SIZE - 1);
+      return isInt(a.r, 0, size - 1) && isInt(a.c, 0, size - 1);
     case 'line':
-      return (a.axis === 'row' || a.axis === 'col') && isInt(a.index, 0, GRID_SIZE - 1);
+      return (a.axis === 'row' || a.axis === 'col') && isInt(a.index, 0, size - 1);
     case 'edge2':
-      return Array.isArray(a.edges) && a.edges.length === 2 && a.edges.every((e) => isValidEdge(e));
+      return Array.isArray(a.edges) && a.edges.length === 2 && a.edges.every((e) => isValidEdge(e, size));
     case 'run': {
-      if (!Array.isArray(a.edges) || a.edges.length !== (def.count ?? 3) || !a.edges.every((e) => isValidEdge(e))) return false;
+      if (!Array.isArray(a.edges) || a.edges.length !== (def.count ?? 3) || !a.edges.every((e) => isValidEdge(e, size))) return false;
       const edges = a.edges as Edge[];
       return edges.every((e, i) => e.side === edges[0].side && e.index === edges[0].index + i);
     }
     case 'revived':
-      return isShortText(a.shape, LIMITS.maxId) && isColor(a.color) && Array.isArray(a.cells) && a.cells.length > 0 && a.cells.length <= LIMITS.maxShapeParts && a.cells.every((p) => isValidPart(p));
+      return isShortText(a.shape, LIMITS.maxId) && isColor(a.color) && Array.isArray(a.cells) && a.cells.length > 0 && a.cells.length <= LIMITS.maxShapeParts && a.cells.every((p) => isValidPart(p, size));
     case 'axis':
       return a.opt === 'row' || a.opt === 'col';
     case 'piece':
@@ -242,11 +247,11 @@ export function isValidSpellAction(a: Record<string, unknown>): boolean {
   }
 }
 
-export function isValidAction(a: unknown): a is Action {
+export function isValidAction(a: unknown, size: number = DEFAULT_GRID_SIZE): a is Action {
   if (!isObj(a)) return false;
-  if (a.kind === 'shot') return isValidEdge(a.edge) && (a.front === undefined || a.front === true);
-  if (a.kind === 'claim') return isValidClaim(a.claim);
-  if (a.kind === 'spell') return isValidSpellAction(a);
+  if (a.kind === 'shot') return isValidEdge(a.edge, size) && (a.front === undefined || a.front === true);
+  if (a.kind === 'claim') return isValidClaim(a.claim, size);
+  if (a.kind === 'spell') return isValidSpellAction(a, size);
   if (a.kind === 'pass') return true;
   return false;
 }
@@ -256,21 +261,21 @@ const isGhostCount = (x: unknown) => x === undefined || isInt(x, 0, LIMITS.maxPi
 
 const isSpellId = (x: unknown): x is string => typeof x === 'string' && (x === 'self' || x === 'hidden' || SPELL_IDS.includes(x));
 
-function isValidSpellResult(r: Record<string, unknown>): boolean {
+function isValidSpellResult(r: Record<string, unknown>, size: number): boolean {
   if (!isSpellId(r.spell)) return false;
   if (r.occ !== undefined && typeof r.occ !== 'boolean') return false;
   if (r.count !== undefined && !isInt(r.count, 0, 1000)) return false;
   if (r.colors !== undefined && !(Array.isArray(r.colors) && r.colors.length <= 100 && r.colors.every(isColor))) return false;
-  if (r.r !== undefined && !isInt(r.r, 0, GRID_SIZE - 1)) return false;
-  if (r.c !== undefined && !isInt(r.c, 0, GRID_SIZE - 1)) return false;
-  if (r.counts !== undefined && !(Array.isArray(r.counts) && r.counts.length === GRID_SIZE && r.counts.every((n) => isInt(n, 0, GRID_SIZE)))) return false;
+  if (r.r !== undefined && !isInt(r.r, 0, size - 1)) return false;
+  if (r.c !== undefined && !isInt(r.c, 0, size - 1)) return false;
+  if (r.counts !== undefined && !(Array.isArray(r.counts) && r.counts.length === size && r.counts.every((n) => isInt(n, 0, size)))) return false;
   if (r.cells !== undefined) {
     if (!Array.isArray(r.cells) || r.cells.length > 4) return false;
-    for (const x of r.cells) if (!(isObj(x) && isInt(x.r, 0, GRID_SIZE - 1) && isInt(x.c, 0, GRID_SIZE - 1) && (x.color === null || isColor(x.color)))) return false;
+    for (const x of r.cells) if (!(isObj(x) && isInt(x.r, 0, size - 1) && isInt(x.c, 0, size - 1) && (x.color === null || isColor(x.color)))) return false;
   }
   if (r.shots !== undefined) {
     if (!Array.isArray(r.shots) || r.shots.length > 5) return false;
-    for (const s of r.shots) if (!(isObj(s) && isValidEdge(s.exit) && Array.isArray(s.colors) && s.colors.length <= 100 && s.colors.every(isColor) && isGhostCount(s.ghosts))) return false;
+    for (const s of r.shots) if (!(isObj(s) && isValidEdge(s.exit, size) && Array.isArray(s.colors) && s.colors.length <= 100 && s.colors.every(isColor) && isGhostCount(s.ghosts))) return false;
   }
   if (r.piece !== undefined && r.piece !== null) {
     const p = r.piece;
@@ -280,31 +285,31 @@ function isValidSpellResult(r: Record<string, unknown>): boolean {
   return true;
 }
 
-export function isValidResult(r: unknown): r is Result {
+export function isValidResult(r: unknown, size: number = DEFAULT_GRID_SIZE): r is Result {
   if (!isObj(r)) return false;
   if (r.kind === 'shot') {
-    if (!(isValidEdge(r.exit) && Array.isArray(r.colors) && r.colors.length <= 100 && r.colors.every(isColor) && isGhostCount(r.ghosts))) return false;
+    if (!(isValidEdge(r.exit, size) && Array.isArray(r.colors) && r.colors.length <= 100 && r.colors.every(isColor) && isGhostCount(r.ghosts))) return false;
     if (r.front === undefined) return true;
     if (r.colors.length > 0) return false; // un Tir de face n'annonce jamais la liste des couleurs touchées
-    return r.front === null || (isObj(r.front) && isColor(r.front.color) && isInt(r.front.dist, 1, GRID_SIZE));
+    return r.front === null || (isObj(r.front) && isColor(r.front.color) && isInt(r.front.dist, 1, size));
   }
   if (r.kind === 'claim') {
     if (typeof r.ok !== 'boolean' || (r.eliminated !== undefined && typeof r.eliminated !== 'boolean') || (r.shield !== undefined && typeof r.shield !== 'boolean')) return false;
     if (r.shield === true && (r.ok !== true || r.eliminated === true)) return false; // un bouclier touché est juste, mais ne coule (n'élimine) rien
     return true;
   }
-  if (r.kind === 'spell') return isValidSpellResult(r);
+  if (r.kind === 'spell') return isValidSpellResult(r, size);
   if (r.kind === 'pass') return true;
   return false;
 }
 
-/** Jeu de pièces reçu : forme, limites et faisabilité sur la grille. */
+/** Jeu de pièces reçu : forme, limites, taille de grille et faisabilité sur sa grille. */
 export function isValidPieceSet(set: unknown): set is PieceSet {
   return pieceSetErrors(set, COLOR_IDS, (c) => catalogFits(c)).length === 0;
 }
 
-export function isValidTurn(e: unknown): e is PublicTurn {
-  if (!(isObj(e) && isInt(e.n, 0, MAX_TURNS) && isPlayer(e.by) && isPlayer(e.target) && isValidAction(e.action) && isValidResult(e.result))) return false;
+export function isValidTurn(e: unknown, size: number = DEFAULT_GRID_SIZE): e is PublicTurn {
+  if (!(isObj(e) && isInt(e.n, 0, MAX_TURNS) && isPlayer(e.by) && isPlayer(e.target) && isValidAction(e.action, size) && isValidResult(e.result, size))) return false;
   const a = e.action as Action;
   const r = e.result as Result;
   if (a.kind !== r.kind) return false;
@@ -313,10 +318,14 @@ export function isValidTurn(e: unknown): e is PublicTurn {
   return true;
 }
 
-const isPending = (p: unknown): p is PendingAction => isObj(p) && isInt(p.n, 0, MAX_TURNS) && isPlayer(p.target) && isValidAction(p.action) && p.action.kind !== 'pass';
+const isPending = (p: unknown, size: number): p is PendingAction => isObj(p) && isInt(p.n, 0, MAX_TURNS) && isPlayer(p.target) && isValidAction(p.action, size) && p.action.kind !== 'pass';
 
-/** Vérifie la forme d'un message reçu. Retourne null s'il est invalide. */
-export function parseMessage(raw: unknown): Message | null {
+/**
+ * Vérifie la forme d'un message reçu. Retourne null s'il est invalide.
+ * `size` : côté de la grille de la partie en cours chez le destinataire. Un `sync` qui apporte
+ * son jeu de pièces est vérifié avec la taille de ce jeu.
+ */
+export function parseMessage(raw: unknown, size: number = DEFAULT_GRID_SIZE): Message | null {
   let m: unknown = raw;
   if (typeof raw === 'string') {
     if (raw.length > 200_000) return null;
@@ -345,9 +354,9 @@ export function parseMessage(raw: unknown): Message | null {
     case 'set-refuse':
       return isHash(m.hash) ? { t: m.t, hash: m.hash } : null;
     case 'action':
-      return isInt(m.n, 0, MAX_TURNS) && isPlayer(m.target) && isValidAction(m.action) && m.action.kind !== 'pass' ? { t: 'action', n: m.n, target: m.target, action: m.action } : null;
+      return isInt(m.n, 0, MAX_TURNS) && isPlayer(m.target) && isValidAction(m.action, size) && m.action.kind !== 'pass' ? { t: 'action', n: m.n, target: m.target, action: m.action } : null;
     case 'turn':
-      return isValidTurn(m.turn) ? { t: 'turn', turn: m.turn } : null;
+      return isValidTurn(m.turn, size) ? { t: 'turn', turn: m.turn } : null;
     case 'roster':
       if (!Array.isArray(m.players) || m.players.length > MAX_PLAYERS || typeof m.launched !== 'boolean') return null;
       return { t: 'roster', players: m.players.map(cleanName), launched: m.launched };
@@ -364,10 +373,12 @@ export function parseMessage(raw: unknown): Message | null {
       if (!isInt(m.v, 0, 1000) || typeof m.fp !== 'string' || m.fp.length > 64) return null;
       if (typeof m.gameId !== 'string' || m.gameId.length > 64 || !isPlayer(m.me)) return null;
       if (typeof m.ready !== 'boolean' || !(m.firstPlayer === null || isPlayer(m.firstPlayer))) return null;
-      if (!Array.isArray(m.log) || m.log.length > MAX_TURNS || !m.log.every(isValidTurn)) return null;
-      if (m.logLen !== undefined && !isInt(m.logLen, 0, MAX_TURNS)) return null;
-      if (m.pending !== null && !isPending(m.pending)) return null;
       if (m.set !== null && !isValidPieceSet(m.set)) return null;
+      // Le journal se lit à la taille du jeu qu'apporte le message (l'hôte), sinon à celle de ma partie.
+      const sz = m.set ? gridSizeOf(m.set as PieceSet) : size;
+      if (!Array.isArray(m.log) || m.log.length > MAX_TURNS || !m.log.every((e) => isValidTurn(e, sz))) return null;
+      if (m.logLen !== undefined && !isInt(m.logLen, 0, MAX_TURNS)) return null;
+      if (m.pending !== null && !isPending(m.pending, sz)) return null;
       if (m.setHash !== null && !isHash(m.setHash)) return null;
       if (m.cfg !== undefined && m.cfg !== null && !sanitizeSpellConfig(m.cfg)) return null;
       if (m.players !== undefined && m.players !== null && !(Array.isArray(m.players) && m.players.length >= 1 && m.players.length <= MAX_PLAYERS)) return null;

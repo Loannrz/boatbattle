@@ -9,6 +9,7 @@
  * pas. Le Brouillard est seulement un filtre d'affichage (voir fogLevel).
  */
 
+import { DEFAULT_GRID_SIZE } from './geometry';
 import { SPELLS } from './spells';
 import { MAX_PLAYERS, PLAYER_INDICES, alivePlayersAt, eliminatedAt, type PlayerIndex } from './turns';
 
@@ -23,9 +24,17 @@ export const MODE_PARAMS = {
   raceTarget: 3,
   /** Pluie de sorts : un sort offert tous les N tours du joueur. */
   rainEvery: 3,
-  /** Munitions limitées : tirs laser disponibles pour toute la partie. */
+  /** Munitions limitées : tirs laser disponibles pour toute la partie, sur une grille de 10 × 10 (voir ammoFor). */
   ammo: 15,
 } as const;
+
+/**
+ * Munitions limitées : tirs pour une grille de `size` × `size`, proportionnels au côté de la
+ * grille (le nombre de bords où tirer) : 9 sur 6 × 6, 15 sur 10 × 10, 21 sur 14 × 14.
+ */
+export function ammoFor(size: number): number {
+  return Math.round((MODE_PARAMS.ammo * size) / DEFAULT_GRID_SIZE);
+}
 
 export interface GameModeDef {
   id: GameModeId;
@@ -131,10 +140,11 @@ export const MODES: readonly GameModeDef[] = [
   {
     id: 'ammo',
     name: 'Munitions limitées',
-    summary: `${ammo} tirs laser par joueur pour toute la partie.`,
+    summary: `${ammo} tirs laser par joueur pour toute la partie (sur une grille de 10 × 10).`,
     goal: `Couler le plus de pièces avant d’être à court de munitions, ou être le dernier à flot.`,
     rules: [
-      `Chaque joueur a ${ammo} tirs laser pour toute la partie. Un tir simple en coûte un ; Double tir, Salve et Rafale coûtent un tir par laser (2, 3 et 5).`,
+      `Chaque joueur a ${ammo} tirs laser pour toute la partie sur une grille de 10 × 10. Le nombre suit la taille de la grille du jeu de pièces : ${ammoFor(6)} sur 6 × 6, ${ammoFor(12)} sur 12 × 12, ${ammoFor(14)} sur 14 × 14.`,
+      'Un tir simple en coûte un ; Double tir, Salve et Rafale coûtent un tir par laser (2, 3 et 5).',
       'Les déclarations et les sorts qui ne tirent pas sont illimités.',
       'À court de munitions, tu peux seulement déclarer ou lancer des sorts qui ne tirent pas. Si tu n’as plus rien à faire, ton tour passe tout seul. Tu peux aussi passer à la main.',
       'Les tours passés ne comptent pas pour gagner un sort.',
@@ -221,8 +231,9 @@ export function ammoUsed(log: readonly ModeTurn[], p: PlayerIndex): number {
   return n;
 }
 
-export function ammoLeft(log: readonly ModeTurn[], p: PlayerIndex): number {
-  return Math.max(0, MODE_PARAMS.ammo - ammoUsed(log, p));
+/** Tirs restants de `p` sur une grille de `size` (absent = 10 : seulement pour les tests et la fiche). */
+export function ammoLeft(log: readonly ModeTurn[], p: PlayerIndex, size: number = DEFAULT_GRID_SIZE): number {
+  return Math.max(0, ammoFor(size) - ammoUsed(log, p));
 }
 
 /** Pièces coulées PAR `p` (déclarations justes), sur n'importe quelle grille. Un bouclier brisé (pièce blindée touchée) ne compte pas. */
@@ -247,10 +258,10 @@ export interface Outcome {
 }
 
 /** Les munitions sont épuisées pour tout le monde : chaque joueur en jeu est à 0 et son dernier tour est un passage. */
-function ammoExhausted(log: readonly ModeTurn[], alive: PlayerIndex[]): boolean {
+function ammoExhausted(log: readonly ModeTurn[], alive: PlayerIndex[], size: number): boolean {
   if (alive.length < 2) return false;
   return alive.every((p) => {
-    if (ammoLeft(log, p) > 0) return false;
+    if (ammoLeft(log, p, size) > 0) return false;
     for (let i = log.length - 1; i >= 0; i--) if (log[i].by === p) return isPass(log[i]);
     return false;
   });
@@ -260,8 +271,8 @@ function scoreOrder(log: readonly ModeTurn[], players: PlayerIndex[]): PlayerInd
   return [...players].sort((a, b) => sunkBy(log, b) - sunkBy(log, a) || lostBy(log, a) - lostBy(log, b) || a - b);
 }
 
-/** La partie est-elle finie, et qui gagne ? (le dernier à flot gagne dans tous les modes) */
-export function outcomeOf(mode: GameModeId, log: readonly ModeTurn[], players: number): Outcome {
+/** La partie est-elle finie, et qui gagne ? (le dernier à flot gagne dans tous les modes) `size` : côté de la grille (munitions). */
+export function outcomeOf(mode: GameModeId, log: readonly ModeTurn[], players: number, size: number = DEFAULT_GRID_SIZE): Outcome {
   if (mode === 'race3') {
     const score = [0, 0, 0, 0];
     for (const e of log) {
@@ -273,14 +284,14 @@ export function outcomeOf(mode: GameModeId, log: readonly ModeTurn[], players: n
   }
   const alive = alivePlayersAt(log as never, log.length, players);
   if (alive.length === 1) return { over: true, winner: alive[0], reason: 'last' };
-  if (mode === 'ammo' && ammoExhausted(log, alive)) return { over: true, winner: scoreOrder(log, alive)[0], reason: 'ammo' };
+  if (mode === 'ammo' && ammoExhausted(log, alive, size)) return { over: true, winner: scoreOrder(log, alive)[0], reason: 'ammo' };
   return { over: false, winner: null, reason: null };
 }
 
 /** Classement final ou provisoire (le gagnant en premier si la partie est finie). */
-export function rankingOf(mode: GameModeId, log: readonly ModeTurn[], players: number): PlayerIndex[] {
+export function rankingOf(mode: GameModeId, log: readonly ModeTurn[], players: number, size: number = DEFAULT_GRID_SIZE): PlayerIndex[] {
   const all = PLAYER_INDICES.filter((i) => i < players);
-  const out = outcomeOf(mode, log, players);
+  const out = outcomeOf(mode, log, players, size);
   const byElimination = () => {
     const key = (i: PlayerIndex) => eliminatedAt(log as never, i) ?? Infinity;
     return [...all].sort((a, b) => key(b) - key(a) || a - b);

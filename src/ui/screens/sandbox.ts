@@ -145,7 +145,7 @@ function robotCard(app: App, sb: Sandbox, me: PlayerSession, k: PlayerIndex): HT
     pieces,
     paths,
     edgeShades: shades,
-    overlays: viewed ? spellOverlays(viewed) : [],
+    overlays: viewed ? spellOverlays(viewed, cat.size) : [],
   });
   const total = bot.state.placement.length;
   const alive = total - bot.state.placement.filter((p) => sunk.has(p.pieceId)).length;

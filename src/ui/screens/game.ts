@@ -8,7 +8,6 @@ import { COLORS } from '../../config/pieces';
 import { RULES } from '../../config/rules';
 import { MODE_PARAMS, sunkBy } from '../../engine/modes';
 import {
-  GRID_SIZE,
   cellKey,
   cellLabel,
   edgeLabel,
@@ -30,12 +29,13 @@ import {
 import type { GuessShape, NoteMark, PlayerSession, ShieldInfo, TurnEntry } from '../../game/session';
 import type { PlayerIndex } from '../../game/protocol';
 import { createBoard, describePieces, edgeAt, type BoardPiece, type EdgeShade } from '../boardView';
+import { applyDrag, attachMarkDrag, inGrid } from '../markDrag';
 import { confirmBox, h, icon, modal, toast } from '../dom';
 import { ICONS } from '../icons';
 import { pieceColorCss } from '../themes';
 import { allSets, isBuiltinSet, setErrors } from '../library';
 import { createPieceEditor, pieceName } from '../pieceEditor';
-import { setDetails } from './settings';
+import { gridSizeLabel, gridSizeSentence, setDetails, setSummary } from './settings';
 import { spellsTab } from './spells';
 import { sandboxTab } from './sandbox';
 import { fogOrderText, modeBar, modeCard, shownTurns } from '../modeView';
@@ -262,9 +262,10 @@ const SIDES: { side: Side; label: string }[] = [
   { side: 'left', label: 'Gauche' },
 ];
 
-function stepEdge(e: Edge | null, delta: number): Edge {
+/** Bord voisin (au clavier ou avec les flèches), en restant dans une grille de `size` cases. */
+function stepEdge(e: Edge | null, delta: number, size: number): Edge {
   if (!e) return { side: 'top', index: 0 };
-  return { side: e.side, index: (e.index + delta + GRID_SIZE) % GRID_SIZE };
+  return { side: e.side, index: (e.index + delta + size) % size };
 }
 
 /** Adversaire agrandi dans Tirer / Carnet (à deux : toujours l'adversaire). */
@@ -420,7 +421,7 @@ async function proposeOtherSet(session: PlayerSession): Promise<void> {
             (ev.currentTarget as HTMLElement).closest('.overlay')?.querySelector<HTMLButtonElement>('.btn-primary')?.click();
           },
         },
-        h('span', { class: 'set-name' }, h('strong', null, set.name), h('small', null, `${setStats(set).pieces} pièces · ${setStats(set).cells} cases`)),
+        h('span', { class: 'set-name' }, h('strong', null, set.name), h('small', null, setSummary(set))),
       ),
     ),
   );
@@ -486,7 +487,7 @@ export function renderLobby(app: App, ctx: GameCtx, session: PlayerSession): HTM
           )
         : h('div', { class: 'waiting' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), h('p', null, 'L’hôte peut encore inviter d’autres joueurs…')),
       modeCard(session),
-      h('p', { class: 'muted small' }, `Jeu de pièces : ${st.pieceSet?.name ?? st.proposedSet?.name ?? '…'}${st.spellCfg.enabled ? ' · sorts activés' : ''}${st.turnLimit ? ` · chrono ${turnLimitLabel(st.turnLimit)} par tour` : ''}.`),
+      h('p', { class: 'muted small' }, `Jeu de pièces : ${st.pieceSet?.name ?? st.proposedSet?.name ?? '…'}${st.pieceSet || st.proposedSet ? ` · ${gridSizeLabel((st.pieceSet ?? st.proposedSet)!).toLowerCase()}` : ''}${st.spellCfg.enabled ? ' · sorts activés' : ''}${st.turnLimit ? ` · chrono ${turnLimitLabel(st.turnLimit)} par tour` : ''}.`),
     ),
     host
       ? h(
@@ -523,8 +524,8 @@ export function renderReview(app: App, ctx: GameCtx, session: PlayerSession): HT
     body = h(
       'div',
       { class: 'tab-content' },
-      h('h2', { class: 'screen-title' }, `Jeu proposé : ${set.name}`, h('span', { class: 'count' }, `${pieces} pièces · ${cells} cases`)),
-      h('p', { class: 'muted small' }, `${session.nameOf(0)} propose de jouer avec ces pièces. Chacun aura les mêmes.`),
+      h('h2', { class: 'screen-title' }, `Jeu proposé : ${set.name}`, h('span', { class: 'count' }, `${pieces} pièces · ${cells} cases · ${gridSizeLabel(set).toLowerCase()}`)),
+      h('p', { class: 'muted small' }, `${session.nameOf(0)} propose de jouer avec ces pièces. Chacun aura les mêmes. ${gridSizeSentence(set)}`),
       modeCard(session),
       h('div', { class: 'paper-card' }, setDetails(set)),
       st.turnLimit ? h('p', { class: 'muted small' }, `Chrono par tour : ${turnLimitLabel(st.turnLimit)}. Si le temps est écoulé, le tour passe au joueur suivant.`) : null,
@@ -749,11 +750,11 @@ function backToAll(app: App, session: PlayerSession, target: PlayerIndex): HTMLE
 }
 
 /** Notes à poser après un Tir de face : la case touchée (occupée) et les cases d'avant (vides, sauf fantôme traversé). */
-function frontMarks(edge: Edge, front: { dist: number } | null, ghosts: number | undefined): Record<string, NoteMark> {
+function frontMarks(edge: Edge, front: { dist: number } | null, ghosts: number | undefined, size: number): Record<string, NoteMark> {
   const out: Record<string, NoteMark> = {};
-  const emptyUpTo = front ? front.dist - 1 : GRID_SIZE;
-  if (!ghosts) for (let d = 1; d <= emptyUpTo; d++) out[cellKey(frontCell(edge, d))] = 'o';
-  if (front) out[cellKey(frontCell(edge, front.dist))] = 'x';
+  const emptyUpTo = front ? front.dist - 1 : size;
+  if (!ghosts) for (let d = 1; d <= emptyUpTo; d++) out[cellKey(frontCell(edge, d, size))] = 'o';
+  if (front) out[cellKey(frontCell(edge, front.dist, size))] = 'x';
   return out;
 }
 
@@ -761,10 +762,11 @@ function frontMarks(edge: Edge, front: { dist: number } | null, ghosts: number |
 function frontNoteButton(app: App, session: PlayerSession, e: TurnEntry): HTMLElement | null {
   void app;
   if (e.by !== session.state.me || e.action.kind !== 'shot' || e.result.kind !== 'shot' || e.result.front === undefined) return null;
-  const marks = frontMarks(e.action.edge, e.result.front, e.result.ghosts);
+  const size = session.gridSize;
+  const marks = frontMarks(e.action.edge, e.result.front, e.result.ghosts, size);
   const notes = session.notesFor(e.target);
   if (Object.keys(marks).length === 0 || Object.entries(marks).every(([k, v]) => notes.marks[k] === v)) return null;
-  const label = e.result.front ? `Marquer ${cellLabel(frontCell(e.action.edge, e.result.front.dist))} dans le carnet` : 'Marquer la ligne vide dans le carnet';
+  const label = e.result.front ? `Marquer ${cellLabel(frontCell(e.action.edge, e.result.front.dist, size))} dans le carnet` : 'Marquer la ligne vide dans le carnet';
   return h(
     'button',
     {
@@ -892,12 +894,12 @@ function focusedShoot(app: App, ctx: GameCtx, session: PlayerSession, target: Pl
     marks: notes.marks,
     edgeShades: shotShades(session, target, false),
     selectedEdge: selected,
-    overlays: [...(lastOnThis ? spellOverlays(lastOnThis, st.selfLog[String(lastOnThis.n)]) : []), ...(lastFront ? shotOverlays(lastFront) : [])],
+    overlays: [...(lastOnThis ? spellOverlays(lastOnThis, cat.size, st.selfLog[String(lastOnThis.n)]) : []), ...(lastFront ? shotOverlays(lastFront, cat.size) : [])],
   });
   board.svg.setAttribute('tabindex', '0');
   board.svg.addEventListener('click', (e) => {
     const cell = board.rawCellAt(e.clientX, e.clientY);
-    const edge = cell && edgeAt(cell);
+    const edge = cell && edgeAt(cell, board.size);
     if (!edge) return;
     if (!canAct) {
       toast(st.pending ? 'Coup en cours…' : blocked && session.isMyTurn ? blocked : 'Ce n’est pas ton tour', 'info', 1800);
@@ -910,7 +912,7 @@ function focusedShoot(app: App, ctx: GameCtx, session: PlayerSession, target: Pl
     const map: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
     if (e.key in map) {
       e.preventDefault();
-      const next = selected ? stepEdge(selected, map[e.key]) : { side: 'top' as Side, index: 0 };
+      const next = selected ? stepEdge(selected, map[e.key], cat.size) : { side: 'top' as Side, index: 0 };
       app.setUi({ selectedEdge: next });
       requestAnimationFrame(() => document.querySelector<SVGElement>('svg.target')?.focus());
     } else if (e.key === 'Enter' || e.key === ' ') {
@@ -949,9 +951,9 @@ function focusedShoot(app: App, ctx: GameCtx, session: PlayerSession, target: Pl
         h(
           'div',
           { class: 'aimbar' },
-          h('button', { class: 'icon-btn big', 'aria-label': 'Position précédente', onclick: () => app.setUi({ selectedEdge: stepEdge(selected, -1) }) }, icon(ICONS.chevronLeft)),
+          h('button', { class: 'icon-btn big', 'aria-label': 'Position précédente', onclick: () => app.setUi({ selectedEdge: stepEdge(selected, -1, cat.size) }) }, icon(ICONS.chevronLeft)),
           h('div', { class: 'aim-label', 'aria-live': 'polite' }, selected ? edgeLabel(selected) : 'Choisis un bord'),
-          h('button', { class: 'icon-btn big', 'aria-label': 'Position suivante', onclick: () => app.setUi({ selectedEdge: stepEdge(selected, 1) }) }, icon(ICONS.chevronRight)),
+          h('button', { class: 'icon-btn big', 'aria-label': 'Position suivante', onclick: () => app.setUi({ selectedEdge: stepEdge(selected, 1, cat.size) }) }, icon(ICONS.chevronRight)),
           h('button', { class: 'btn btn-primary btn-fire', disabled: !selected, onclick: fire }, session.frontArmed ? (multi ? `Tir de face sur ${session.nameOf(target)}` : 'Tir de face') : multi ? `Tirer sur ${session.nameOf(target)}` : 'Tirer'),
         ),
       ),
@@ -1041,9 +1043,20 @@ function notesTab(app: App, session: PlayerSession): HTMLElement {
       marks: notes.marks,
       edgeShades: shotShades(session, target, true),
     });
+    const covered = (g: GuessShape, erased: ReadonlySet<string>) => placementParts(g, cat).some((c) => erased.has(cellKey(c)));
+    attachMarkDrag(board, {
+      tool,
+      marks: notes.marks,
+      piecesWithout: (erased) => [...sunk.placements, ...shield.placements, ...guesses.filter((g) => !covered(g, erased)).map((g) => ({ ...g, style: 'guess' as const }))],
+      setDragging: (d) => app.setDragging(d),
+      onCommit: (r) => {
+        const cur = session.notesFor(target); // l'état du moment : des notes ont pu arriver pendant le geste
+        setNotes({ marks: applyDrag(cur.marks, r), guesses: r.erased.size ? cur.guesses.filter((g) => !covered(g, r.erased)) : cur.guesses });
+      },
+    });
     board.svg.addEventListener('click', (e) => {
       const cell = board.rawCellAt(e.clientX, e.clientY);
-      if (!cell || cell.r < 0 || cell.c < 0 || cell.r >= GRID_SIZE || cell.c >= GRID_SIZE) return;
+      if (!cell || !inGrid(cell, board.size)) return;
       const k = cellKey(cell);
       const marks = { ...notes.marks };
       if (tool === 'erase') {
@@ -1086,7 +1099,7 @@ function notesTab(app: App, session: PlayerSession): HTMLElement {
     toolbar,
     tool === 'shapes'
       ? h('p', { class: 'muted small' }, canAct ? `Pose une forme supposée, sélectionne-la puis « Déclarer ». ${claimRuleText(cat.pieces.some((p) => p.armored))}` : 'Pose les formes que tu soupçonnes. Tu pourras les déclarer à ton tour.')
-      : h('p', { class: 'muted small' }, 'Touche une case pour la marquer. Dans la marge : point = entrée de tes tirs, rond = sortie (en rouge : ton dernier tir).'),
+      : h('p', { class: 'muted small' }, 'Touche une case pour la marquer, ou glisse pour en marquer plusieurs (appui long sur téléphone). Dans la marge : point = entrée de tes tirs, rond = sortie (en rouge : ton dernier tir).'),
     boardEl,
     legend,
     h(
@@ -1153,7 +1166,7 @@ function boardTab(app: App, session: PlayerSession): HTMLElement {
     pieces,
     paths,
     edgeShades: shades,
-    overlays: viewed ? [...spellOverlays(viewed), ...shotOverlays(viewed)] : [],
+    overlays: viewed ? [...spellOverlays(viewed, cat.size), ...shotOverlays(viewed, cat.size)] : [],
     marks: Object.fromEntries(claimCells.map((c) => [cellKey(c), '?' as NoteMark])),
   });
 

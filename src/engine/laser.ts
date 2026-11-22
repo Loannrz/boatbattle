@@ -30,7 +30,6 @@ import { RULES, type Rules } from '../config/rules';
 import type { Grid } from './board';
 import {
   DELTA,
-  GRID_SIZE,
   OPPOSITE,
   edgeOfExit,
   entryOf,
@@ -76,7 +75,7 @@ function sidePoint(r: number, c: number, side: Dir): { x: number; y: number } {
 }
 
 export function traceLaser(grid: Grid, entry: Edge, rules: Rules = RULES): LaserResult {
-  const size = grid.length || GRID_SIZE;
+  const size = grid.length; // grille carrée : la taille de la partie
   const start = entryOf(entry, size);
   let { r, c } = start.cell;
   let dir: Dir = start.dir;
@@ -161,7 +160,7 @@ export interface FrontResult {
 }
 
 export function traceFront(grid: Grid, entry: Edge): FrontResult {
-  const size = grid.length || GRID_SIZE;
+  const size = grid.length;
   const start = entryOf(entry, size);
   const { r: r0, c: c0 } = start.cell;
   const dir = start.dir;
@@ -186,7 +185,7 @@ export function traceFront(grid: Grid, entry: Edge): FrontResult {
 }
 
 /** Case occupée à `dist` cases du bord `edge` (1 = première case de la ligne). */
-export function frontCell(edge: Edge, dist: number, size = GRID_SIZE): { r: number; c: number } {
+export function frontCell(edge: Edge, dist: number, size: number): { r: number; c: number } {
   const { cell, dir } = entryOf(edge, size);
   return { r: cell.r + DELTA[dir].r * (dist - 1), c: cell.c + DELTA[dir].c * (dist - 1) };
 }

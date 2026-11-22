@@ -649,16 +649,17 @@ svg.board:focus-visible {
   fill: var(--accent);
   stroke: var(--accent);
 }
+/* --gut-k : agrandissement de la marge sur les grilles de plus de 10 cases (boardView, gutterScale) */
 .edge-label {
   font-family: var(--serif);
   fill: var(--graphite);
-  font-size: 4.4px;
+  font-size: calc(4.4px * var(--gut-k, 1));
   text-anchor: middle;
   dominant-baseline: central;
   pointer-events: none;
 }
 .gutter-buttons .edge-label {
-  font-size: 4.6px;
+  font-size: calc(4.6px * var(--gut-k, 1));
   font-weight: 600;
 }
 .edge-label.sel {
@@ -687,7 +688,7 @@ svg.board:focus-visible {
 .mark-front-num {
   fill: var(--on-graphite);
   font-family: var(--sans);
-  font-size: 2.8px;
+  font-size: calc(2.8px * var(--gut-k, 1));
   font-weight: 700;
   text-anchor: middle;
   dominant-baseline: central;
@@ -1411,6 +1412,23 @@ svg.board:focus-visible {
   font-weight: 700;
   font-family: var(--serif);
   font-size: 1.1rem;
+}
+/* taille de la grille du jeu (éditeur de jeu) */
+.grid-size-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.grid-size-value {
+  min-width: 3.4em;
+}
+.grid-size-text {
+  font-family: var(--serif);
+}
+.stepper .icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .set-stats {
   margin: 0;

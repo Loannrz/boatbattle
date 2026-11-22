@@ -10,7 +10,7 @@
 
 import { RULES, type Rules } from '../config/rules';
 import { shapePartsRotated, validatePlacement, type Grid, type Placement } from './board';
-import { GRID_SIZE, rotationCount, type Cell } from './geometry';
+import { rotationCount, type Cell } from './geometry';
 import { pieceDef, type Catalog } from './pieces';
 
 export type SpellParam = 'none' | 'cell' | 'line' | 'axis' | 'edge2' | 'run' | 'color' | 'half' | 'diag' | 'piece' | 'revived' | 'player';
@@ -53,9 +53,9 @@ export const SPELLS: readonly SpellDef[] = [
   { id: 'sonar', name: 'Sonar', desc: 'Compte les cases occupées et les couleurs dans un carré de 3 × 3 autour d’une case.', target: 'opp', param: 'cell', visibility: 'private' },
   { id: 'hint', name: 'Indice', desc: 'Dévoile une case occupée au hasard (avec sa couleur).', target: 'opp', param: 'none', visibility: 'private' },
   { id: 'diag', name: 'Diagonale', desc: 'Compte les cases occupées sur une grande diagonale de la grille visée.', target: 'opp', param: 'diag', visibility: 'private' },
-  { id: 'half', name: 'Moitié', desc: 'Compte les cases occupées dans une moitié de la grille visée (haut, bas, gauche ou droite).', target: 'opp', param: 'half', visibility: 'private' },
-  { id: 'ring', name: 'Périmètre', desc: 'Compte les cases occupées sur le contour de la grille visée (les 36 cases du bord).', target: 'opp', param: 'none', visibility: 'private' },
-  { id: 'center', name: 'Centre', desc: 'Compte les cases occupées dans le carré central 4 × 4 de la grille visée.', target: 'opp', param: 'none', visibility: 'private' },
+  { id: 'half', name: 'Moitié', desc: 'Compte les cases occupées dans une moitié de la grille visée (haut, bas, gauche ou droite). Sur une grille de taille impaire, la ligne ou la colonne du milieu n’en fait pas partie.', target: 'opp', param: 'half', visibility: 'private' },
+  { id: 'ring', name: 'Périmètre', desc: 'Compte les cases occupées sur le contour de la grille visée (toutes les cases du bord : 36 sur une grille de 10 × 10).', target: 'opp', param: 'none', visibility: 'private' },
+  { id: 'center', name: 'Centre', desc: 'Compte les cases occupées dans le carré central de la grille visée (4 × 4 sur une grille de 10 × 10 ; il suit la taille de la grille : 2 × 2 sur 6 × 6, 6 × 6 sur 14 × 14).', target: 'opp', param: 'none', visibility: 'private' },
   { id: 'colorscan', name: 'Détecteur', desc: 'Choisis une couleur : tu apprends combien de cases elle occupe encore chez le joueur visé.', target: 'opp', param: 'color', visibility: 'private' },
   { id: 'double', name: 'Double tir', desc: 'Tire par deux bords différents en un seul tour. Comme tout tir, tout le monde voit le résultat.', target: 'opp', param: 'edge2', visibility: 'public' },
   { id: 'salve', name: 'Salve', desc: 'Tire par trois bords voisins en un seul tour. Comme tout tir, tout le monde voit le résultat.', target: 'opp', param: 'run', count: 3, visibility: 'public' },
@@ -168,33 +168,39 @@ export type DiagName = 'main' | 'anti';
 export const HALVES: readonly string[] = ['top', 'bottom', 'left', 'right'];
 export const DIAGS: readonly string[] = ['main', 'anti'];
 
-const range = (n = GRID_SIZE) => Array.from({ length: n }, (_, i) => i);
+// Toutes ces zones reçoivent le côté de la grille de la partie (`size`) : aucune taille cachée.
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 
-export function lineCells(axis: LineAxis, index: number): Cell[] {
-  return range().map((i) => (axis === 'row' ? { r: index, c: i } : { r: i, c: index }));
+export function lineCells(axis: LineAxis, index: number, size: number): Cell[] {
+  return range(size).map((i) => (axis === 'row' ? { r: index, c: i } : { r: i, c: index }));
 }
 
-export function diagCells(kind: DiagName): Cell[] {
-  return range().map((i) => ({ r: i, c: kind === 'main' ? i : GRID_SIZE - 1 - i }));
+export function diagCells(kind: DiagName, size: number): Cell[] {
+  return range(size).map((i) => ({ r: i, c: kind === 'main' ? i : size - 1 - i }));
 }
 
-export function halfCells(half: HalfName): Cell[] {
-  const mid = GRID_SIZE / 2;
+/**
+ * Moitié de la grille : floor(size / 2) lignes (ou colonnes) de chaque côté. Sur une grille
+ * de taille impaire, la ligne (ou colonne) du milieu n'appartient à aucune moitié : les deux
+ * moitiés ont ainsi toujours la même taille.
+ */
+export function halfCells(half: HalfName, size: number): Cell[] {
+  const k = Math.floor(size / 2);
   const out: Cell[] = [];
-  for (let r = 0; r < GRID_SIZE; r++)
-    for (let c = 0; c < GRID_SIZE; c++) {
-      if ((half === 'top' && r < mid) || (half === 'bottom' && r >= mid) || (half === 'left' && c < mid) || (half === 'right' && c >= mid)) out.push({ r, c });
+  for (let r = 0; r < size; r++)
+    for (let c = 0; c < size; c++) {
+      if ((half === 'top' && r < k) || (half === 'bottom' && r >= size - k) || (half === 'left' && c < k) || (half === 'right' && c >= size - k)) out.push({ r, c });
     }
   return out;
 }
 
-export function zoneCells(r: number, c: number): Cell[] {
+export function zoneCells(r: number, c: number, size: number): Cell[] {
   const out: Cell[] = [];
   for (let dr = -1; dr <= 1; dr++)
     for (let dc = -1; dc <= 1; dc++) {
       const rr = r + dr;
       const cc = c + dc;
-      if (rr >= 0 && rr < GRID_SIZE && cc >= 0 && cc < GRID_SIZE) out.push({ r: rr, c: cc });
+      if (rr >= 0 && rr < size && cc >= 0 && cc < size) out.push({ r: rr, c: cc });
     }
   return out;
 }
@@ -221,7 +227,7 @@ export function colorsIn(grid: Grid, cat: Catalog, cells: readonly Cell[]): stri
 
 // ---------- placement ----------
 
-/** Emplacement libre au hasard pour la pièce `pieceId` (qui doit exister dans `cat`). */
+/** Emplacement libre au hasard pour la pièce `pieceId` (qui doit exister dans `cat`), sur la grille du jeu (cat.size). */
 export function randomSpot(others: readonly Placement[], cat: Catalog, pieceId: string, random: () => number = Math.random, rules: Rules = RULES): Placement | null {
   const def = pieceDef(pieceId, cat);
   const shape = def && cat.shapes[def.shape];
@@ -232,30 +238,43 @@ export function randomSpot(others: readonly Placement[], cat: Catalog, pieceId: 
     const parts = shapePartsRotated(shape, rot);
     const h = Math.max(...parts.map((p) => p.r)) + 1;
     const w = Math.max(...parts.map((p) => p.c)) + 1;
-    if (h > GRID_SIZE || w > GRID_SIZE) return null;
-    const cand: Placement = { pieceId, r: Math.floor(random() * (GRID_SIZE - h + 1)), c: Math.floor(random() * (GRID_SIZE - w + 1)), rot };
+    if (h > cat.size || w > cat.size) return null;
+    const cand: Placement = { pieceId, r: Math.floor(random() * (cat.size - h + 1)), c: Math.floor(random() * (cat.size - w + 1)), rot };
     if (validatePlacement([...others, cand], cat, { rules }).length === 0) return cand;
   }
   return null;
 }
 
-export function ringCells(): Cell[] {
+export function ringCells(size: number): Cell[] {
   const out: Cell[] = [];
-  for (let r = 0; r < GRID_SIZE; r++) for (let c = 0; c < GRID_SIZE; c++) if (r === 0 || c === 0 || r === GRID_SIZE - 1 || c === GRID_SIZE - 1) out.push({ r, c });
+  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) if (r === 0 || c === 0 || r === size - 1 || c === size - 1) out.push({ r, c });
   return out;
 }
 
-export function centerCells(): Cell[] {
+/**
+ * Côté du carré central (sort Centre) : environ 40 % du côté de la grille (4 sur 10), de même
+ * parité que la grille pour rester exactement centré ; à égalité, le plus petit.
+ * 6 → 2, 7 → 3, 8 → 4, 9 → 3, 10 → 4, 11 → 5, 12 → 4, 13 → 5, 14 → 6.
+ */
+export function centerSpan(size: number): number {
+  const target = size * 0.4;
+  let best = size % 2 === 0 ? 2 : 1;
+  for (let k = best; k <= size; k += 2) if (Math.abs(k - target) < Math.abs(best - target) - 1e-9) best = k;
+  return best;
+}
+
+export function centerCells(size: number): Cell[] {
+  const span = centerSpan(size);
   const out: Cell[] = [];
-  const lo = Math.floor((GRID_SIZE - 4) / 2);
-  for (let r = lo; r < lo + 4; r++) for (let c = lo; c < lo + 4; c++) out.push({ r, c });
+  const lo = (size - span) / 2;
+  for (let r = lo; r < lo + span; r++) for (let c = lo; c < lo + span; c++) out.push({ r, c });
   return out;
 }
 
 /** Bloc de 2 × 2 dont le coin haut-gauche est ramené dans la grille. */
-export function blockCells(r: number, c: number): Cell[] {
-  const r0 = Math.min(r, GRID_SIZE - 2);
-  const c0 = Math.min(c, GRID_SIZE - 2);
+export function blockCells(r: number, c: number, size: number): Cell[] {
+  const r0 = Math.min(r, size - 2);
+  const c0 = Math.min(c, size - 2);
   return [
     { r: r0, c: c0 },
     { r: r0, c: c0 + 1 },

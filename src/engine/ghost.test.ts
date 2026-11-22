@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { BUILTIN_SHAPES, CLASSIC_SET, TRIANGLES_SET } from '../config/pieces';
 import { buildGrid, placementCells, randomPlacement, seededRandom, validatePlacement, catalogFits, type Grid, type Placement } from './board';
 import { checkClaim } from './claim';
-import type { Edge, Side } from './geometry';
+import { DEFAULT_GRID_SIZE, type Edge, type Side } from './geometry';
 import { traceLaser } from './laser';
 import { LIMITS, catalogOf, canonicalSet, isGhostPiece, pieceSetErrors, setHash, shapeError, type PieceSet, type ShapeDef } from './pieces';
 import { occupiedCells, colorsIn, randomSpot, lineCells } from './spells';
@@ -129,8 +129,8 @@ describe('fantôme : occupation et placement', () => {
   it('le fantôme occupe ses cases, avec sa couleur, pour les sorts d’information', () => {
     const g = grid();
     expect(g[3][3]).toEqual({ pieceId: G, ghost: true });
-    expect(occupiedCells(g, lineCells('row', 3)).length).toBe(4); // 3 cases du fantôme + le carré
-    expect(colorsIn(g, cat, lineCells('row', 3))).toContain('turquoise');
+    expect(occupiedCells(g, lineCells('row', 3, DEFAULT_GRID_SIZE)).length).toBe(4); // 3 cases du fantôme + le carré
+    expect(colorsIn(g, cat, lineCells('row', 3, DEFAULT_GRID_SIZE))).toContain('turquoise');
   });
 
   it('aucune pièce ne se superpose à une pièce fantôme', () => {

@@ -5,7 +5,24 @@
 
 import '../armor.css';
 import { COLORS, COLOR_IDS } from '../../config/pieces';
-import { CORNERS, SPELLS, normalizeParts, rotateParts, setStats, shapeError, type Corner, type Part, type PieceSet, type ShapeDef } from '../../engine';
+import {
+  COL_LABELS,
+  CORNERS,
+  DEFAULT_GRID_SIZE,
+  MAX_GRID_SIZE,
+  MIN_GRID_SIZE,
+  SPELLS,
+  gridSizeOf,
+  maxCellsFor,
+  normalizeParts,
+  rotateParts,
+  setStats,
+  shapeError,
+  type Corner,
+  type Part,
+  type PieceSet,
+  type ShapeDef,
+} from '../../engine';
 import { partsThumb } from '../boardView';
 import type { GameModeId } from '../../engine/modes';
 import { modeSheet, modesSection } from './modes';
@@ -38,9 +55,28 @@ type View = { kind: 'home' } | { kind: 'mode'; id: GameModeId } | { kind: 'set';
 const CORNER_LABEL: Record<Corner, string> = { SW: 'Demi-case, angle en bas à gauche', NW: 'Demi-case, angle en haut à gauche', NE: 'Demi-case, angle en haut à droite', SE: 'Demi-case, angle en bas à droite' };
 const EDITOR_SIZE = 5;
 
-function setSummary(set: PieceSet): string {
+/** « Grille 12×12 » : taille de la grille d'un jeu (10×10 s'il n'en précise pas). */
+export function gridSizeLabel(set: PieceSet): string {
+  const n = gridSizeOf(set);
+  return `Grille ${n}×${n}`;
+}
+
+/** « Grille de 12 × 12 : colonnes A à L, lignes 1 à 12. » */
+export function gridSizeSentence(set: PieceSet): string {
+  const n = gridSizeOf(set);
+  return `Grille de ${n} × ${n} : colonnes A à ${COL_LABELS[n - 1]}, lignes 1 à ${n}.`;
+}
+
+export function setSummary(set: PieceSet): string {
   const { pieces, cells } = setStats(set);
-  return `${pieces} pièce${pieces > 1 ? 's' : ''} · ${cells} case${cells > 1 ? 's' : ''}`;
+  return `${pieces} pièce${pieces > 1 ? 's' : ''} · ${cells} case${cells > 1 ? 's' : ''} · ${gridSizeLabel(set).toLowerCase()}`;
+}
+
+/** Règle la taille de grille d'un jeu ; 10 n'est pas écrit (même empreinte qu'un jeu sans réglage). */
+function setGridSize(set: PieceSet, n: number): void {
+  const size = Math.max(MIN_GRID_SIZE, Math.min(MAX_GRID_SIZE, n));
+  if (size === DEFAULT_GRID_SIZE) delete set.gridSize;
+  else set.gridSize = size;
 }
 
 function setPreview(set: PieceSet): HTMLElement {
@@ -346,8 +382,8 @@ export function renderSettings(onBack: () => void): HTMLElement {
       return h(
         'main',
         { class: 'scroll' },
-        h('h2', { class: 'screen-title' }, set.name, h('span', { class: 'count' }, `${pieces} pièces · ${cells} cases`)),
-        h('p', { class: 'muted small' }, 'Jeu prédéfini, non modifiable. Dupliquez-le pour créer votre version.'),
+        h('h2', { class: 'screen-title' }, set.name, h('span', { class: 'count' }, `${pieces} pièces · ${cells} cases · ${gridSizeLabel(set).toLowerCase()}`)),
+        h('p', { class: 'muted small' }, `Jeu prédéfini, non modifiable. ${gridSizeSentence(set)} Dupliquez-le pour créer votre version (et changer la taille de la grille).`),
         setDetails(set),
         h(
           'button',
@@ -371,6 +407,27 @@ export function renderSettings(onBack: () => void): HTMLElement {
       sel.addEventListener('change', () => onChange(sel.value));
       return h('span', { class: 'color-field' }, h('span', { class: 'swatch', style: { background: pieceColorCss(value, COLORS[value].hex) } }, COLORS[value].letter), sel);
     };
+
+    // Taille de la grille : boutons − / + (de MIN_GRID_SIZE à MAX_GRID_SIZE), assez grands pour le pouce.
+    const size = gridSizeOf(set);
+    const sizeField = h(
+      'div',
+      { class: 'field grid-size-field' },
+      h('span', { id: 'grid-size-label' }, 'Taille de la grille'),
+      h(
+        'div',
+        { class: 'grid-size-row' },
+        h(
+          'div',
+          { class: 'stepper', role: 'group', 'aria-labelledby': 'grid-size-label' },
+          h('button', { class: 'icon-btn', 'aria-label': 'Grille plus petite', disabled: size <= MIN_GRID_SIZE, onclick: () => update((s) => setGridSize(s, size - 1)) }, icon(ICONS.minus)),
+          h('span', { class: 'stepper-value grid-size-value', 'aria-live': 'polite' }, `${size}×${size}`),
+          h('button', { class: 'icon-btn', 'aria-label': 'Grille plus grande', disabled: size >= MAX_GRID_SIZE, onclick: () => update((s) => setGridSize(s, size + 1)) }, icon(ICONS.plus)),
+        ),
+        h('strong', { class: 'grid-size-text' }, gridSizeLabel(set)),
+      ),
+      h('small', { class: 'muted' }, `${gridSizeSentence(set)} De ${MIN_GRID_SIZE} à ${MAX_GRID_SIZE} (10 par défaut). Plus la grille est grande, plus le jeu peut avoir de pièces : au plus ${maxCellsFor(size)} cases ici.`),
+    );
 
     const rows = set.entries.map((e, i) => {
       const shape = set.shapes.find((x) => x.id === e.shape);
@@ -454,8 +511,10 @@ export function renderSettings(onBack: () => void): HTMLElement {
       'main',
       { class: 'scroll' },
       h('label', { class: 'field' }, h('span', null, 'Nom du jeu'), nameInput),
-      h('p', { class: `set-stats ${errs.length ? 'bad' : 'good'}`, role: 'status' }, `${pieces} pièce${pieces > 1 ? 's' : ''} · ${cells} case${cells > 1 ? 's' : ''} sur 100 (50 au plus)`),
-      errs.length ? h('ul', { class: 'error-list' }, ...errs.map((e) => h('li', null, e))) : h('p', { class: 'ok-text small' }, 'Jeu valide : il tient sur la grille.'),
+      sizeField,
+      h('p', { class: `set-stats ${errs.length ? 'bad' : 'good'}`, role: 'status' }, `${pieces} pièce${pieces > 1 ? 's' : ''} · ${cells} case${cells > 1 ? 's' : ''} sur ${size * size} (${maxCellsFor(size)} au plus)`),
+      errs.length && activeSetId() === set.id ? h('p', { class: 'error small', role: 'alert' }, 'C’est ton jeu actif : tant qu’il n’est pas valide, les nouvelles parties se joueront avec Classique (10 × 10).') : null,
+      errs.length ? h('ul', { class: 'error-list' }, ...errs.map((e) => h('li', null, e))) : h('p', { class: 'ok-text small' }, `Jeu valide : il tient sur la grille de ${size} × ${size}.`),
       h('ul', { class: 'entry-list' }, ...rows),
       h('button', { class: 'btn btn-secondary', onclick: addPiece }, icon(ICONS.plus), 'Ajouter une pièce'),
       h(

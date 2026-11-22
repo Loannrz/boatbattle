@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { COLOR_IDS } from '../config/pieces';
 import { RULES } from '../config/rules';
-import { catalogFits, cellColor, edgeLabel, lineCells, occupiedCells, pieceSetErrors, placementParts, sameEdge, spellDef, traceLaser, validatePlacement, type Edge, type Placement } from '../engine';
+import { DEFAULT_GRID_SIZE, catalogFits, cellColor, edgeLabel, lineCells, occupiedCells, pieceSetErrors, placementParts, sameEdge, spellDef, traceLaser, validatePlacement, type Edge, type Placement } from '../engine';
 import {
   FLAT_STEPS,
   L5_PRESETS,
@@ -268,7 +268,7 @@ describe('leçon 6 : les sorts', () => {
   it('une case vide est annoncée vide, et le Radar compte comme le moteur', () => {
     expect(castReveal(l, emptyLab(), { r: 0, c: 0 }).reveal).toEqual({ cell: { r: 0, c: 0 }, occupied: false, color: null });
     const grid = lessonGrid(l, emptyLab());
-    expect(radarCount(l, emptyLab(), 'row', 3)).toBe(occupiedCells(grid, lineCells('row', 3)).length);
+    expect(radarCount(l, emptyLab(), 'row', 3)).toBe(occupiedCells(grid, lineCells('row', 3, DEFAULT_GRID_SIZE)).length);
     expect(radarCount(l, emptyLab(), 'row', 3)).toBe(2);
   });
 });

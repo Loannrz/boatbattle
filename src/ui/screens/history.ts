@@ -248,7 +248,7 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
       pieces,
       paths,
       edgeShades: shadesAt(g, owner, k),
-      overlays: detail && entry && entry.target === owner ? spellOverlays(secretEntry ?? entry, selfSpell) : [],
+      overlays: detail && entry && entry.target === owner ? spellOverlays(secretEntry ?? entry, boardCat.size, selfSpell) : [],
       marks: Object.fromEntries(claimCells.map((c) => [cellKey(c), '?' as NoteMark])),
     });
 

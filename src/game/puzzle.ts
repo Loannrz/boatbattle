@@ -22,6 +22,7 @@ import {
   LIMITS,
   buildGrid,
   catalogOf,
+  DEFAULT_GRID_SIZE,
   checkClaim,
   isValidEdge,
   pieceDef,
@@ -44,6 +45,8 @@ import { randomNames } from './puzzleNames';
 export const GENERATOR_VERSION = 1;
 export const PUZZLE_MIN_PIECES = 5;
 export const PUZZLE_MAX_PIECES = 10;
+/** Les puzzles se jouent toujours sur une grille de 10 × 10 (pas de réglage de taille). */
+export const PUZZLE_GRID_SIZE = DEFAULT_GRID_SIZE;
 export const PUZZLE_MIN_SIZE = 4;
 export const PUZZLE_MAX_SIZE = 7;
 
@@ -131,6 +134,7 @@ function buildPuzzle(date: string, seed: number): Puzzle | null {
     name: `Puzzle ${date}`,
     shapes,
     entries: shapes.map((s, i) => ({ shape: s.id, color: palette[i % palette.length], count: 1 })),
+    gridSize: PUZZLE_GRID_SIZE, // les puzzles se jouent toujours sur 10 × 10, sans réglage
   };
   // le placement est cherché plus bas : ici on valide seulement le jeu lui-même
   if (pieceSetErrors(set, COLOR_IDS, () => true).length) return null;
@@ -186,7 +190,7 @@ export function sanitizeProgress(raw: unknown, puzzle: Puzzle): PuzzleProgress {
   if (Array.isArray(r.log)) {
     for (const e of r.log.slice(0, 2000)) {
       if (!e || typeof e !== 'object') continue;
-      if (e.kind === 'shot' && isValidEdge(e.edge) && isValidEdge(e.exit) && Array.isArray(e.colors)) {
+      if (e.kind === 'shot' && isValidEdge(e.edge, PUZZLE_GRID_SIZE) && isValidEdge(e.exit, PUZZLE_GRID_SIZE) && Array.isArray(e.colors)) {
         out.log.push({ kind: 'shot', edge: { side: e.edge.side, index: e.edge.index }, exit: { side: e.exit.side, index: e.exit.index }, colors: e.colors.filter((c): c is string => typeof c === 'string').slice(0, 40) });
       } else if (e.kind === 'claim' && typeof e.ok === 'boolean' && e.claim && typeof e.claim.color === 'string' && typeof e.claim.shape === 'string' && Array.isArray(e.claim.cells)) {
         const cells = e.claim.cells.filter((c) => c && Number.isInteger(c.r) && Number.isInteger(c.c)).map((c) => (c.corner ? { r: c.r, c: c.c, corner: c.corner } : { r: c.r, c: c.c }));
@@ -250,7 +254,7 @@ export class PuzzleGame {
 
   /** Tire un laser depuis un bord. Compte pour 1 au score. Null si la partie est finie. */
   shoot(edge: Edge): PuzzleEvent | null {
-    if (this.solved || !isValidEdge(edge)) return null;
+    if (this.solved || !isValidEdge(edge, PUZZLE_GRID_SIZE)) return null;
     const { catalog, placements } = this.puzzle;
     const removed = RULES.sunkPiecesAreRemoved ? this.sunkIds : new Set<string>();
     const res = traceLaser(buildGrid(placements, catalog, removed), edge);

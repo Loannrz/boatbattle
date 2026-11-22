@@ -19,7 +19,7 @@ export function modeBar(session: PlayerSession): HTMLElement | null {
   const players = session.state.players.map((_, i) => i as PlayerIndex).filter((i) => session.isAlive(i));
   const chips: HTMLElement[] = [];
   if (mode === 'ammo') {
-    for (const i of players) chips.push(h('span', { class: 'mode-chip', title: `${session.nameOf(i)} : ${ammoLeft(log, i)} tirs restants` }, playerChip(session, i, { name: false, small: true }), `${ammoLeft(log, i)}`));
+    for (const i of players) chips.push(h('span', { class: 'mode-chip', title: `${session.nameOf(i)} : ${ammoLeft(log, i, session.gridSize)} tirs restants` }, playerChip(session, i, { name: false, small: true }), `${ammoLeft(log, i, session.gridSize)}`));
   } else if (mode === 'race3') {
     for (const i of players) chips.push(h('span', { class: 'mode-chip', title: `${session.nameOf(i)} : ${sunkBy(log, i)} pièces coulées` }, playerChip(session, i, { name: false, small: true }), `${sunkBy(log, i)}/${MODE_PARAMS.raceTarget}`));
   }

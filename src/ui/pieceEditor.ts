@@ -80,7 +80,7 @@ export function createPieceEditor(cfg: EditorConfig): HTMLElement {
   board.svg.classList.add('editable');
 
   const others = (id: string) => cfg.placements.filter((p) => p.pieceId !== id);
-  const fits = (p: Placement) => placementCells(p, cat).every((c) => inBounds(c));
+  const fits = (p: Placement) => placementCells(p, cat).every((c) => inBounds(c, board.size));
   const tryPlace = (cand: Placement) => fits(cand) && cfg.isValid([...others(cand.pieceId), cand]);
 
   const commit = (cand: Placement) => {
@@ -194,7 +194,7 @@ export function createPieceEditor(cfg: EditorConfig): HTMLElement {
     const unit = board.unitPx();
     const origin = board.gridOrigin();
     const cand: Placement = { pieceId: drag.pieceId, rot: drag.rot, r: Math.round((top - origin.top) / unit), c: Math.round((left - origin.left) / unit) };
-    const anyInside = placementCells(cand, cat).some((c) => inBounds(c));
+    const anyInside = placementCells(cand, cat).some((c) => inBounds(c, board.size));
     drag.candidate = anyInside ? cand : null;
     drag.valid = anyInside && tryPlace(cand);
     board.setPreview(anyInside ? { ...cand, style: drag.valid ? 'ghost-ok' : 'ghost-bad' } : null);
@@ -240,7 +240,7 @@ export function createPieceEditor(cfg: EditorConfig): HTMLElement {
 
   board.svg.addEventListener('pointerdown', (e) => {
     const cell = board.rawCellAt(e.clientX, e.clientY);
-    if (!cell || !inBounds(cell)) return;
+    if (!cell || !inBounds(cell, board.size)) return;
     const hit = cfg.placements.find((p) => placementCells(p, cat).some((c) => c.r === cell.r && c.c === cell.c));
     if (hit) {
       beginDrag(e, hit.pieceId, hit.rot, true);

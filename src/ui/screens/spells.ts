@@ -3,7 +3,7 @@
  */
 
 import { COLORS } from '../../config/pieces';
-import { COL_LABELS, GRID_SIZE, cellLabel, catalogOf, spellDef, spellsFor, placementCells, validatePlacement, type Edge, type Rotation, type Side, type SpellDef } from '../../engine';
+import { COL_LABELS, DEFAULT_GRID_SIZE, cellLabel, catalogOf, spellDef, spellsFor, placementCells, validatePlacement, type Edge, type Rotation, type Side, type SpellDef } from '../../engine';
 import type { PlayerSession } from '../../game/session';
 import type { PlayerIndex, SpellAction } from '../../game/protocol';
 import { playerColor, type App } from '../app';
@@ -60,13 +60,14 @@ function options<T>(title: string, items: { label: string; value: T; swatch?: st
   ]);
 }
 
-function pickCell(title: string): Promise<{ r: number; c: number } | null> {
+/** Choix d'une case sur une grille de `size` cases (celle de la partie). */
+function pickCell(title: string, size: number): Promise<{ r: number; c: number } | null> {
   return pickModal<{ r: number; c: number }>(title, (done) => {
-    const grid = h('div', { class: 'cell-picker', style: { gridTemplateColumns: `1.4em repeat(${GRID_SIZE}, 1fr)` } }, h('span', null));
-    for (let c = 0; c < GRID_SIZE; c++) grid.append(h('span', { class: 'cp-head' }, COL_LABELS[c]));
-    for (let r = 0; r < GRID_SIZE; r++) {
+    const grid = h('div', { class: 'cell-picker', style: { gridTemplateColumns: `1.4em repeat(${size}, 1fr)` } }, h('span', null));
+    for (let c = 0; c < size; c++) grid.append(h('span', { class: 'cp-head' }, COL_LABELS[c]));
+    for (let r = 0; r < size; r++) {
       grid.append(h('span', { class: 'cp-head' }, String(r + 1)));
-      for (let c = 0; c < GRID_SIZE; c++) grid.append(h('button', { class: 'cp-cell', 'aria-label': cellLabel({ r, c }), onclick: () => done({ r, c }) }));
+      for (let c = 0; c < size; c++) grid.append(h('button', { class: 'cp-cell', 'aria-label': cellLabel({ r, c }), onclick: () => done({ r, c }) }));
     }
     return [h('p', { class: 'muted small' }, 'Touche une case de la grille adverse.'), grid];
   });
@@ -80,10 +81,10 @@ const SIDE_NAMES: { side: Side; label: string }[] = [
 ];
 const indexName = (side: Side, i: number) => (side === 'top' || side === 'bottom' ? COL_LABELS[i] : String(i + 1));
 
-async function pickEdge(title: string): Promise<Edge | null> {
+async function pickEdge(title: string, size: number): Promise<Edge | null> {
   const side = await options<Side>(`${title} : quel côté ?`, SIDE_NAMES.map((s) => ({ label: s.label, value: s.side })));
   if (!side) return null;
-  const index = await options<number>(`${title} : quelle position ?`, Array.from({ length: GRID_SIZE }, (_, i) => ({ label: indexName(side, i), value: i })), 5);
+  const index = await options<number>(`${title} : quelle position ?`, Array.from({ length: size }, (_, i) => ({ label: indexName(side, i), value: i })), 5);
   return index === null ? null : { side, index };
 }
 
@@ -164,6 +165,9 @@ async function pickPlayer(session: PlayerSession, choices: PlayerIndex[], title:
 }
 
 async function askParams(def: SpellDef, session: PlayerSession, target: PlayerIndex | null): Promise<Partial<SpellAction> | null> {
+  const size = session.gridSize; // positions proposées : celles de la grille de la partie
+  const last = `${COL_LABELS[size - 1]}${size}`;
+  const lastCol = COL_LABELS[size - 1];
   switch (def.param) {
     case 'none':
       return {};
@@ -172,20 +176,20 @@ async function askParams(def: SpellDef, session: PlayerSession, target: PlayerIn
       return who === null ? null : { who };
     }
     case 'cell': {
-      const cell = await pickCell(def.name);
+      const cell = await pickCell(def.name, size);
       return cell;
     }
     case 'line': {
       const items: { label: string; value: Partial<SpellAction> }[] = [
-        ...Array.from({ length: GRID_SIZE }, (_, i) => ({ label: `Ligne ${i + 1}`, value: { axis: 'row' as const, index: i } })),
-        ...Array.from({ length: GRID_SIZE }, (_, i) => ({ label: `Colonne ${COL_LABELS[i]}`, value: { axis: 'col' as const, index: i } })),
+        ...Array.from({ length: size }, (_, i) => ({ label: `Ligne ${i + 1}`, value: { axis: 'row' as const, index: i } })),
+        ...Array.from({ length: size }, (_, i) => ({ label: `Colonne ${COL_LABELS[i]}`, value: { axis: 'col' as const, index: i } })),
       ];
       return options(def.name, items, 4, 'Quelle ligne ou colonne de la grille adverse ?');
     }
     case 'diag':
       return options<Partial<SpellAction>>(def.name, [
-        { label: '↘ de A1 à J10', value: { opt: 'main' } },
-        { label: '↗ de A10 à J1', value: { opt: 'anti' } },
+        { label: `↘ de A1 à ${last}`, value: { opt: 'main' } },
+        { label: `↗ de A${size} à ${lastCol}1`, value: { opt: 'anti' } },
       ]);
     case 'half':
       return options<Partial<SpellAction>>(def.name, [
@@ -204,10 +208,10 @@ async function askParams(def: SpellDef, session: PlayerSession, target: PlayerIn
       );
     }
     case 'edge2': {
-      const e1 = await pickEdge('Premier tir');
+      const e1 = await pickEdge('Premier tir', size);
       if (!e1) return null;
       for (;;) {
-        const e2 = await pickEdge('Second tir');
+        const e2 = await pickEdge('Second tir', size);
         if (!e2) return null;
         if (e2.side === e1.side && e2.index === e1.index) {
           toast('Choisis un autre bord.', 'warn', 1800);
@@ -222,7 +226,7 @@ async function askParams(def: SpellDef, session: PlayerSession, target: PlayerIn
       if (!side) return null;
       const start = await options<number>(
         `${def.name} : ${count} bords voisins`,
-        Array.from({ length: GRID_SIZE - count + 1 }, (_, i) => ({ label: `${indexName(side, i)} à ${indexName(side, i + count - 1)}`, value: i })),
+        Array.from({ length: Math.max(0, size - count + 1) }, (_, i) => ({ label: `${indexName(side, i)} à ${indexName(side, i + count - 1)}`, value: i })),
         2,
       );
       if (start === null) return null;
@@ -310,7 +314,7 @@ export function spellsTab(app: App, session: PlayerSession): HTMLElement {
   };
   const card = (def: SpellDef, count: number | null) => {
     const blocked = count !== null ? session.spellBlocked(def.id) : 'x';
-    const demo = createBoard({ catalog: null, gutter: 'none', overlays: demoOverlays(def.id), label: `Schéma du sort ${def.name}`, className: 'spell-demo' });
+    const demo = createBoard({ catalog: null, size: DEFAULT_GRID_SIZE, gutter: 'none', overlays: demoOverlays(def.id), label: `Schéma du sort ${def.name}`, className: 'spell-demo' });
     return h(
       'article',
       { class: `spell-card has-demo${count === null ? ' spell-ref' : ''}` },

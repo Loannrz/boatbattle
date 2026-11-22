@@ -6,12 +6,23 @@
  *  - Une case est {r, c} : r = ligne (0 = ligne "1" en haut), c = colonne (0 = "A" à gauche).
  *  - Une direction de déplacement est N (vers le haut), E (droite), S (bas), W (gauche).
  *  - Un bord de tir est {side, index} :
- *      side 'top' | 'bottom' -> index = colonne (A..J)
- *      side 'left' | 'right' -> index = ligne   (1..10)
+ *      side 'top' | 'bottom' -> index = colonne (A..J sur une grille de 10)
+ *      side 'left' | 'right' -> index = ligne   (1..10 sur une grille de 10)
  *    Exemple : "B haut" = {side:'top', index:1} ; "10 gauche" = {side:'left', index:9}.
+ *  - La taille de la grille (côté, en cases) dépend du jeu de pièces de la partie
+ *    (voir gridSizeOf dans pieces.ts) : de MIN_GRID_SIZE à MAX_GRID_SIZE. Les fonctions
+ *    ci-dessous la reçoivent en paramètre, jamais par une constante cachée.
  */
 
-export const GRID_SIZE = 10;
+/** Taille de grille d'un jeu qui n'en précise pas (jeux prédéfinis, anciens jeux, tutoriel, puzzles). */
+export const DEFAULT_GRID_SIZE = 10;
+export const MIN_GRID_SIZE = 6;
+export const MAX_GRID_SIZE = 14;
+
+/** Taille de grille autorisée (entier de MIN_GRID_SIZE à MAX_GRID_SIZE). */
+export function isGridSize(x: unknown): x is number {
+  return Number.isInteger(x) && (x as number) >= MIN_GRID_SIZE && (x as number) <= MAX_GRID_SIZE;
+}
 
 export interface Cell {
   r: number;
@@ -57,9 +68,15 @@ export const OPPOSITE: Record<Dir, Dir> = { N: 'S', S: 'N', E: 'W', W: 'E' };
 /** Rotation horaire d'un coin : la moitié basse-gauche devient haute-gauche, etc. */
 export const CORNER_CW: Record<Corner, Corner> = { SW: 'NW', NW: 'NE', NE: 'SE', SE: 'SW' };
 
-export const COL_LABELS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.slice(0, GRID_SIZE).split('');
+/** Lettres des colonnes jusqu'à la plus grande grille (A..N) ; une grille plus petite n'en utilise que le début. */
+export const COL_LABELS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.slice(0, MAX_GRID_SIZE).split('');
 
-export function inBounds(cell: Cell, size = GRID_SIZE): boolean {
+/** Lettres des colonnes d'une grille de `size` cases. */
+export function colLabels(size: number): string[] {
+  return COL_LABELS.slice(0, size);
+}
+
+export function inBounds(cell: Cell, size: number): boolean {
   return cell.r >= 0 && cell.r < size && cell.c >= 0 && cell.c < size;
 }
 
@@ -84,7 +101,7 @@ export function sameEdge(a: Edge, b: Edge): boolean {
 }
 
 /** Première case touchée et direction de déplacement quand le laser entre par ce bord. */
-export function entryOf(edge: Edge, size = GRID_SIZE): { cell: Cell; dir: Dir } {
+export function entryOf(edge: Edge, size: number): { cell: Cell; dir: Dir } {
   switch (edge.side) {
     case 'top':
       return { cell: { r: 0, c: edge.index }, dir: 'S' };
@@ -98,14 +115,14 @@ export function entryOf(edge: Edge, size = GRID_SIZE): { cell: Cell; dir: Dir } 
 }
 
 /** Bord atteint quand le laser sort de la grille en arrivant sur la case hors-grille `cell`. */
-export function edgeOfExit(cell: Cell, size = GRID_SIZE): Edge {
+export function edgeOfExit(cell: Cell, size: number): Edge {
   if (cell.r < 0) return { side: 'top', index: cell.c };
   if (cell.r >= size) return { side: 'bottom', index: cell.c };
   if (cell.c < 0) return { side: 'left', index: cell.r };
   return { side: 'right', index: cell.r };
 }
 
-export function isValidEdge(edge: unknown, size = GRID_SIZE): edge is Edge {
+export function isValidEdge(edge: unknown, size: number): edge is Edge {
   if (!edge || typeof edge !== 'object') return false;
   const e = edge as Edge;
   return (

@@ -12,7 +12,7 @@
  *   écriture est protégée (mémoire pleine, navigation privée).
  */
 
-import { DEFAULT_SPELL_CONFIG, DEFAULT_MODE, eliminatedAt, isListedAt, modeDef, parseMode, type FogLevel, type GameModeId, type Placement, type PieceSet } from '../engine';
+import { DEFAULT_GRID_SIZE, DEFAULT_SPELL_CONFIG, DEFAULT_MODE, eliminatedAt, gridSizeOf, isListedAt, modeDef, parseMode, type FogLevel, type GameModeId, type Placement, type PieceSet } from '../engine';
 import { isPlayer, isValidPieceSet, isValidTurn, type PlayerIndex, type PublicTurn } from './protocol';
 import { PlayerSession, type KeyValueStore, type Mode, type PlayerState, type TurnEntry } from './session';
 
@@ -84,21 +84,26 @@ const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const isInt = (x: unknown, min: number, max: number): x is number => Number.isInteger(x) && (x as number) >= min && (x as number) <= max;
 
-function isPlacement(p: unknown): p is Placement {
-  return isObj(p) && typeof p.pieceId === 'string' && p.pieceId.length <= 120 && isInt(p.r, 0, 9) && isInt(p.c, 0, 9) && isInt(p.rot, 0, 3);
+/** Pièce posée (coin haut-gauche dans une grille de `size` × `size`). */
+function isPlacement(p: unknown, size: number): p is Placement {
+  return isObj(p) && typeof p.pieceId === 'string' && p.pieceId.length <= 120 && isInt(p.r, 0, size - 1) && isInt(p.c, 0, size - 1) && isInt(p.rot, 0, 3);
 }
-const isPlacements = (a: unknown): a is Placement[] => Array.isArray(a) && a.length <= 60 && a.every(isPlacement);
+const isPlacements = (a: unknown, size: number): a is Placement[] => Array.isArray(a) && a.length <= 60 && a.every((p) => isPlacement(p, size));
 const isFlat = (a: unknown): a is number[] => Array.isArray(a) && a.length <= 2000 && a.length % 2 === 0 && a.every(isNum);
 
-function isView(v: unknown): v is HistView {
-  if (!isObj(v) || !isPlacements(v.init) || !Array.isArray(v.snaps) || v.snaps.length > 500) return false;
-  if (!v.snaps.every((s) => isObj(s) && isInt(s.k, 0, 5000) && isPlacements(s.p))) return false;
+function isView(v: unknown, size: number): v is HistView {
+  if (!isObj(v) || !isPlacements(v.init, size) || !Array.isArray(v.snaps) || v.snaps.length > 500) return false;
+  if (!v.snaps.every((s) => isObj(s) && isInt(s.k, 0, 5000) && isPlacements(s.p, size))) return false;
   if (!Array.isArray(v.rev) || !v.rev.every((r) => isObj(r) && isInt(r.n, 0, 5000) && typeof r.id === 'string')) return false;
   if (!isObj(v.sec) || !Object.values(v.sec).every((s) => isObj(s) && (s.p === undefined || isFlat(s.p)) && (s.ps === undefined || (Array.isArray(s.ps) && s.ps.length <= 5 && s.ps.every(isFlat))) && (s.s === undefined || typeof s.s === 'string') && (s.h === undefined || typeof s.h === 'string'))) return false;
   return isObj(v.self) && Object.values(v.self).every((x) => typeof x === 'string');
 }
 
-export function isHistGame(g: unknown): g is HistGame {
+/**
+ * Partie enregistrée bien formée. `size` : côté de la grille de son jeu de pièces (une partie
+ * enregistrée avant le réglage de taille a un jeu sans `gridSize`, donc 10).
+ */
+export function isHistGame(g: unknown, size: number = DEFAULT_GRID_SIZE): g is HistGame {
   if (!isObj(g)) return false;
   if (typeof g.id !== 'string' || !g.id || g.id.length > 64 || !isNum(g.t)) return false;
   if (g.mode !== 'online' && g.mode !== 'local' && g.mode !== 'bot') return false;
@@ -108,9 +113,9 @@ export function isHistGame(g: unknown): g is HistGame {
   if (g.gm !== undefined && parseMode(g.gm) === null) return false;
   if (g.tl !== undefined && !isInt(g.tl, 0, 3600)) return false;
   if (g.rank !== undefined && !(Array.isArray(g.rank) && g.rank.length === g.names.length && g.rank.every((i) => isPlayer(i) && i < (g.names as unknown[]).length) && new Set(g.rank).size === g.rank.length)) return false;
-  if (typeof g.set !== 'string' || !Array.isArray(g.log) || g.log.length > 5000 || !g.log.every(isValidTurn)) return false;
+  if (typeof g.set !== 'string' || !Array.isArray(g.log) || g.log.length > 5000 || !g.log.every((e) => isValidTurn(e, size))) return false;
   if (!isObj(g.views) || !g.views[String(g.me)]) return false;
-  for (const [k, v] of Object.entries(g.views)) if (!(isInt(Number(k), 0, 3) && isView(v))) return false;
+  for (const [k, v] of Object.entries(g.views)) if (!(isInt(Number(k), 0, 3) && isView(v, size))) return false;
   return true;
 }
 
@@ -124,13 +129,13 @@ export function loadHistory(store: KeyValueStore): HistoryFile {
     const sets: Record<string, PieceSet> = {};
     const games: HistGame[] = [];
     for (const g of f.games) {
-      if (!isHistGame(g) || games.some((x) => x.id === g.id)) continue;
-      const set = (f.sets as Record<string, unknown>)[g.set];
-      if (!set) continue;
-      if (!sets[g.set]) {
-        if (!isValidPieceSet(set)) continue;
-        sets[g.set] = set;
-      }
+      // Le jeu d'abord : sa taille de grille sert à vérifier les positions de la partie.
+      const key = isObj(g) && typeof g.set === 'string' ? g.set : null;
+      const set = key !== null && Object.prototype.hasOwnProperty.call(f.sets, key) ? (f.sets as Record<string, unknown>)[key] : undefined;
+      if (key === null || !set) continue;
+      if (!sets[key] && !isValidPieceSet(set)) continue;
+      if (!isHistGame(g, gridSizeOf(set as PieceSet)) || games.some((x) => x.id === g.id)) continue;
+      sets[key] = set as PieceSet;
       games.push(g);
     }
     games.sort((a, b) => b.t - a.t);

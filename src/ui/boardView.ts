@@ -1,13 +1,15 @@
 /**
  * Rendu SVG façon papier : grille au crayon, pièces en papier coloré mat, fil rouge.
  * Unité : 10 par case. Avec gouttière, la grille est entourée d'une marge
- * (étiquettes A..J / 1..10, ou bords cliquables pour viser).
+ * (étiquettes A..J / 1..10 sur une grille de 10, ou bords cliquables pour viser).
+ * La taille de la grille (6 à 14) vient du jeu de la partie : le viewBox suit, et la marge
+ * grossit un peu sur les grandes grilles pour que lettres et bords restent lisibles au doigt.
  */
 
 import { COLORS, type PatternId } from '../config/pieces';
 import {
   COL_LABELS,
-  GRID_SIZE,
+  DEFAULT_GRID_SIZE,
   cellKey,
   isGhostShape,
   pieceDef,
@@ -22,7 +24,15 @@ import type { NoteMark } from '../game/session';
 import { h, s } from './dom';
 
 const U = 10;
-const N = GRID_SIZE;
+
+/**
+ * Agrandissement de la marge (et de son contenu) sur une grille de plus de 10 cases : le plateau
+ * garde la même largeur à l'écran, donc tout rétrécit ; la marge rétrécit ainsi moins que les cases.
+ * 1 jusqu'à 10, ≈ 1,18 à 14.
+ */
+export function gutterScale(size: number): number {
+  return size > DEFAULT_GRID_SIZE ? Math.sqrt(size / DEFAULT_GRID_SIZE) : 1;
+}
 
 export type PieceStyle = 'normal' | 'selected' | 'sunk' | 'guess' | 'ghost-ok' | 'ghost-bad';
 
@@ -54,6 +64,8 @@ export type Overlay =
 
 export interface BoardOptions {
   catalog: Catalog | null;
+  /** Côté de la grille. Par défaut celui du jeu de la partie (catalog.size), 10 sans jeu (schémas des sorts). */
+  size?: number;
   gutter: 'labels' | 'buttons' | 'none';
   pieces?: BoardPiece[];
   marks?: Record<string, NoteMark>;
@@ -69,8 +81,14 @@ export interface BoardOptions {
 export interface BoardView {
   root: HTMLElement;
   svg: SVGSVGElement;
-  /** Case sous le doigt ; -1 ou N dans la marge ; null hors du plateau ou dans un coin. */
+  /** Côté de la grille affichée. */
+  size: number;
+  /** Case sous le doigt ; -1 ou `size` dans la marge ; null hors du plateau ou dans un coin. */
   rawCellAt(clientX: number, clientY: number): Cell | null;
+  /** Redessine les marques du carnet sans reconstruire le plateau (aperçu pendant un glisser). */
+  setMarks(marks: Record<string, string>): void;
+  /** Redessine les pièces sans reconstruire le plateau. */
+  setPieces(pieces: readonly BoardPiece[]): void;
   unitPx(): number;
   gridOrigin(): { left: number; top: number };
   setPreview(piece: BoardPiece | null): void;
@@ -344,7 +362,9 @@ function pencilLine(x1: number, y1: number, x2: number, y2: number, j: () => num
 
 // ---------- plateau ----------
 
-export function edgeAt(cell: Cell): Edge | null {
+/** Bord de tir sous une case de la marge (-1 ou `size`), d'une grille de `size` cases. */
+export function edgeAt(cell: Cell, size: number): Edge | null {
+  const N = size;
   const { r, c } = cell;
   if (r === -1 && c >= 0 && c < N) return { side: 'top', index: c };
   if (r === N && c >= 0 && c < N) return { side: 'bottom', index: c };
@@ -353,7 +373,7 @@ export function edgeAt(cell: Cell): Edge | null {
   return null;
 }
 
-function drawOverlays(list: readonly Overlay[], G: number): SVGElement {
+function drawOverlays(list: readonly Overlay[], G: number, N: number): SVGElement {
   const g = s('g', { class: 'overlays' });
   const total = N * U + 2 * G;
   for (const o of list) {
@@ -382,8 +402,11 @@ function drawOverlays(list: readonly Overlay[], G: number): SVGElement {
         );
       });
     } else if (o.kind === 'caption') {
-      const w = Math.min(total - 4, o.text.length * 2.5 + 8);
-      g.append(s('rect', { x: total / 2 - w / 2, y: total / 2 - 5, width: w, height: 10, rx: 3, class: 'ov-caption-bg' }), s('text', { x: total / 2, y: total / 2, class: 'ov-caption' }, o.text));
+      const want = o.text.length * 2.5 + 8;
+      const w = Math.min(total - 4, want);
+      // Petite grille (6 × 6) : une légende longue est resserrée pour tenir dans son cadre.
+      const squeeze = want > total - 4 ? { textLength: w - 6, lengthAdjust: 'spacingAndGlyphs' } : {};
+      g.append(s('rect', { x: total / 2 - w / 2, y: total / 2 - 5, width: w, height: 10, rx: 3, class: 'ov-caption-bg' }), s('text', { x: total / 2, y: total / 2, class: 'ov-caption', ...squeeze }, o.text));
     } else {
       g.append(s('text', { x: total / 2, y: total / 2, class: 'ov-glyph' }, o.text));
     }
@@ -392,12 +415,16 @@ function drawOverlays(list: readonly Overlay[], G: number): SVGElement {
 }
 
 export function createBoard(opts: BoardOptions): BoardView {
-  const G = opts.gutter === 'none' ? 0 : opts.gutter === 'buttons' ? 1.35 * U : 0.9 * U;
+  const N = opts.size ?? opts.catalog?.size ?? DEFAULT_GRID_SIZE;
+  const k = gutterScale(N); // marge un peu plus grande sur les grandes grilles
+  const G = (opts.gutter === 'none' ? 0 : opts.gutter === 'buttons' ? 1.35 * U : 0.9 * U) * k;
   const total = N * U + 2 * G;
   const descId = opts.description ? `d${Math.random().toString(36).slice(2)}` : undefined;
   const svg = s('svg', {
     viewBox: `0 0 ${total} ${total}`,
     class: `board ${opts.className ?? ''} gutter-${opts.gutter}`,
+    style: k !== 1 ? `--gut-k:${k.toFixed(3)}` : undefined,
+    'data-size': String(N),
     role: 'img',
     'aria-label': opts.label,
     'aria-describedby': descId,
@@ -440,13 +467,13 @@ export function createBoard(opts: BoardOptions): BoardView {
         const cx = x + w / 2;
         const cy = y + hh / 2;
         const toward = { top: [0, 1], bottom: [0, -1], left: [1, 0], right: [-1, 0] }[side];
-        const off = opts.gutter === 'buttons' ? 1.7 : 1.2; // étiquette vers l'extérieur, marqueur côté grille
+        const off = (opts.gutter === 'buttons' ? 1.7 : 1.2) * k; // étiquette vers l'extérieur, marqueur côté grille
         gut.append(s('text', { x: cx - toward[0] * off, y: cy - toward[1] * off, class: `edge-label${sel ? ' sel' : ''}` }, label));
         const sh = shades.get(`${side}${i}`);
         if (sh) {
           const shade = sh.kind;
-          const mx = cx + toward[0] * (w / 2 - 2.2);
-          const my = cy + toward[1] * (hh / 2 - 2.2);
+          const mx = cx + toward[0] * (w / 2 - 2.2 * k);
+          const my = cy + toward[1] * (hh / 2 - 2.2 * k);
           const last = shade.endsWith('last');
           if (shade.startsWith('front')) {
             // Tir de face : pastille avec la distance et petite flèche vers la grille (entrée seulement, pas de sortie)
@@ -454,17 +481,18 @@ export function createBoard(opts: BoardOptions): BoardView {
             const ay = toward[1];
             const tipX = cx + ax * (w / 2 - 0.1);
             const tipY = cy + ay * (hh / 2 - 0.1);
-            const bx = tipX - ax * 1.3;
-            const by = tipY - ay * 1.3;
-            const arrow = `${tipX},${tipY} ${bx + ay * 1.2},${by + ax * 1.2} ${bx - ay * 1.2},${by - ax * 1.2}`;
+            const bx = tipX - ax * 1.3 * k;
+            const by = tipY - ay * 1.3 * k;
+            const aw = 1.2 * k;
+            const arrow = `${tipX},${tipY} ${bx + ay * aw},${by + ax * aw} ${bx - ay * aw},${by - ax * aw}`;
             const fill = sh.color && !last ? `fill:${sh.color}` : undefined;
             gut.append(s('polygon', { points: arrow, class: `mark-front${last ? ' last' : ''}`, style: fill }));
-            gut.append(s('circle', { cx: mx - ax * 0.2, cy: my - ay * 0.2, r: 2, class: `mark-front${last ? ' last' : ''}`, style: fill }));
+            gut.append(s('circle', { cx: mx - ax * 0.2, cy: my - ay * 0.2, r: 2 * k, class: `mark-front${last ? ' last' : ''}`, style: fill }));
             gut.append(s('text', { x: mx - ax * 0.2, y: my - ay * 0.2, class: 'mark-front-num' }, sh.dist ? String(sh.dist) : '–'));
             continue;
           }
-          if (shade.startsWith('in') || shade === 'both-last') gut.append(s('circle', { cx: mx, cy: my, r: 1.1, class: `mark-in${last ? ' last' : ''}`, style: sh.color && !last ? `fill:${sh.color}` : undefined }));
-          if (shade.startsWith('out') || shade === 'both-last') gut.append(s('circle', { cx: mx, cy: my, r: 1.9, class: `mark-out${last ? ' last' : ''}`, style: sh.color && !last ? `stroke:${sh.color}` : undefined }));
+          if (shade.startsWith('in') || shade === 'both-last') gut.append(s('circle', { cx: mx, cy: my, r: 1.1 * k, class: `mark-in${last ? ' last' : ''}`, style: sh.color && !last ? `fill:${sh.color}` : undefined }));
+          if (shade.startsWith('out') || shade === 'both-last') gut.append(s('circle', { cx: mx, cy: my, r: 1.9 * k, class: `mark-out${last ? ' last' : ''}`, style: sh.color && !last ? `stroke:${sh.color}` : undefined }));
         }
       }
     }
@@ -484,23 +512,31 @@ export function createBoard(opts: BoardOptions): BoardView {
 
   // marques du carnet (au crayon)
   const marks = s('g', { class: 'marks' });
-  for (const [k, m] of Object.entries(opts.marks ?? {})) {
-    const [r, c] = k.split(',').map(Number);
-    const cx = G + c * U + U / 2;
-    const cy = G + r * U + U / 2;
-    if (m === 'x') marks.append(s('path', { d: `M${cx - 2.6} ${cy - 2.4}l5.3 4.9M${cx + 2.5} ${cy - 2.6}l-5.1 5.2`, class: 'mark-x' }));
-    else if (m === 'o') marks.append(s('circle', { cx, cy, r: 2.5, class: 'mark-o' }));
-    else marks.append(s('text', { x: cx, y: cy, class: 'mark-q' }, '?'));
-  }
+  const drawMarks = (list: Record<string, string> | undefined) => {
+    marks.replaceChildren();
+    for (const [k, m] of Object.entries(list ?? {})) {
+      const [r, c] = k.split(',').map(Number);
+      const cx = G + c * U + U / 2;
+      const cy = G + r * U + U / 2;
+      if (m === 'x') marks.append(s('path', { d: `M${cx - 2.6} ${cy - 2.4}l5.3 4.9M${cx + 2.5} ${cy - 2.6}l-5.1 5.2`, class: 'mark-x' }));
+      else if (m === 'o') marks.append(s('circle', { cx, cy, r: 2.5, class: 'mark-o' }));
+      else marks.append(s('text', { x: cx, y: cy, class: 'mark-q' }, '?'));
+    }
+  };
+  drawMarks(opts.marks);
   svg.append(marks);
 
   // pièces
   const pieces = s('g', { class: 'pieces' });
-  if (opts.catalog) for (const p of opts.pieces ?? []) pieces.append(drawPiece(p, opts.catalog, G, G));
+  const drawPieces = (list: readonly BoardPiece[] | undefined) => {
+    pieces.replaceChildren();
+    if (opts.catalog) for (const p of list ?? []) pieces.append(drawPiece(p, opts.catalog, G, G));
+  };
+  drawPieces(opts.pieces);
   svg.append(pieces);
 
   // sorts : zones, lignes, barres, légendes
-  if (opts.overlays?.length) svg.append(drawOverlays(opts.overlays, G));
+  if (opts.overlays?.length) svg.append(drawOverlays(opts.overlays, G, N));
 
   // trajets du laser : un fil rouge
   for (const path of opts.paths ?? []) {
@@ -520,6 +556,7 @@ export function createBoard(opts: BoardOptions): BoardView {
   return {
     root,
     svg,
+    size: N,
     unitPx: () => scale() * U,
     gridOrigin() {
       const rect = svg.getBoundingClientRect();
@@ -536,6 +573,8 @@ export function createBoard(opts: BoardOptions): BoardView {
       if ((r === -1 || r === N) && (c === -1 || c === N)) return null; // coin
       return { r, c };
     },
+    setMarks: (list) => drawMarks(list),
+    setPieces: (list) => drawPieces(list),
     setPreview(piece) {
       preview.replaceChildren();
       if (piece && opts.catalog) preview.append(drawPiece(piece, opts.catalog, G, G));

@@ -15,6 +15,10 @@ import {
   partsSignature,
   solidSide,
   CORNERS,
+  DEFAULT_GRID_SIZE,
+  MAX_GRID_SIZE,
+  MIN_GRID_SIZE,
+  isGridSize,
   type Dir,
   type Part,
 } from './geometry';
@@ -46,6 +50,11 @@ export interface PieceSet {
   name: string;
   shapes: ShapeDef[];
   entries: SetEntry[];
+  /**
+   * Côté de la grille de la partie (MIN_GRID_SIZE à MAX_GRID_SIZE). Absent = DEFAULT_GRID_SIZE
+   * (jeux prédéfinis, jeux enregistrés avant ce réglage). Fait partie de l'empreinte du jeu.
+   */
+  gridSize?: number;
 }
 
 /** Une pièce concrète d'une partie (un exemplaire). */
@@ -62,6 +71,14 @@ export interface Catalog {
   set: PieceSet;
   pieces: PieceDef[];
   shapes: Record<string, ShapeDef>;
+  /** Côté de la grille de la partie (lu dans le jeu, voir gridSizeOf). */
+  size: number;
+}
+
+/** Côté de la grille d'un jeu : `gridSize` s'il est valide, sinon DEFAULT_GRID_SIZE (jeu sans réglage). */
+export function gridSizeOf(set: { gridSize?: unknown } | null | undefined): number {
+  const n = set?.gridSize;
+  return isGridSize(n) ? n : DEFAULT_GRID_SIZE;
 }
 
 /** Limites (protègent aussi contre un jeu malformé reçu par le réseau). */
@@ -72,10 +89,16 @@ export const LIMITS = {
   maxEntries: 24,
   maxCount: 6,
   maxPieces: 24,
+  /** Cases couvertes au plus sur une grille de 10 × 10 (la moitié) ; voir maxCellsFor pour les autres tailles. */
   maxTotalCells: 50,
   maxName: 24,
   maxId: 40,
 } as const;
+
+/** Cases couvertes au plus par un jeu sur une grille de `size` × `size` : la moitié de la grille (50 sur 10 × 10). */
+export function maxCellsFor(size: number): number {
+  return Math.floor((size * size * LIMITS.maxTotalCells) / (DEFAULT_GRID_SIZE * DEFAULT_GRID_SIZE));
+}
 
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
@@ -90,7 +113,7 @@ export function catalogOf(set: PieceSet): Catalog {
       pieces.push(def);
     }
   }
-  return { set, pieces, shapes };
+  return { set, pieces, shapes, size: gridSizeOf(set) };
 }
 
 /** La pièce `pieceId` est-elle de forme fantôme ? */
@@ -197,6 +220,8 @@ export function pieceSetErrors(
   const errors: string[] = [];
   if (!isText(s.id, LIMITS.maxId)) errors.push('Identifiant du jeu invalide.');
   if (!isText(s.name, LIMITS.maxName)) errors.push('Nom du jeu invalide (1 à 24 caractères).');
+  if (s.gridSize !== undefined && !isGridSize(s.gridSize)) return [...errors, `Taille de grille invalide (un nombre entier de ${MIN_GRID_SIZE} à ${MAX_GRID_SIZE}).`];
+  const size = gridSizeOf(s);
   if (!Array.isArray(s.shapes) || s.shapes.length > LIMITS.maxShapes) return [...errors, 'Liste de formes invalide.'];
   if (!Array.isArray(s.entries) || s.entries.length === 0) return [...errors, 'Le jeu ne contient aucune pièce.'];
   if (s.entries.length > LIMITS.maxEntries) return [...errors, 'Trop de lignes dans le jeu.'];
@@ -222,8 +247,9 @@ export function pieceSetErrors(
     cells += e.count * s.shapes.find((x) => x.id === e.shape)!.parts.length;
   }
   if (pieces > LIMITS.maxPieces) errors.push(`Trop de pièces (${pieces}, au plus ${LIMITS.maxPieces}).`);
-  if (cells > LIMITS.maxTotalCells) errors.push(`Les pièces couvrent trop de cases (${cells}, au plus ${LIMITS.maxTotalCells} sur 100).`);
-  if (errors.length === 0 && !fits(catalogOf(s))) errors.push('Impossible de placer toutes ces pièces sur une grille de 10 × 10.');
+  const maxCells = maxCellsFor(size);
+  if (cells > maxCells) errors.push(`Les pièces couvrent trop de cases (${cells}, au plus ${maxCells} sur ${size * size}).`);
+  if (errors.length === 0 && !fits(catalogOf(s))) errors.push(`Impossible de placer toutes ces pièces sur une grille de ${size} × ${size}.`);
   return errors;
 }
 
@@ -242,12 +268,14 @@ export function hashString(text: string): string {
   return h1.toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
 }
 
-/** Forme canonique d'un jeu (seules la géométrie et les couleurs comptent, pas les noms). */
+/** Forme canonique d'un jeu (seules la géométrie, les couleurs et la taille de grille comptent, pas les noms). */
 export function canonicalSet(set: PieceSet): string {
   const shapes = [...set.shapes].map((s) => (s.ghost === true ? { id: s.id, parts: partsSignature(s.parts), ghost: true } : { id: s.id, parts: partsSignature(s.parts) })).sort((a, b) => (a.id < b.id ? -1 : 1));
   // Le blindage ne s'ajoute à l'empreinte que s'il est actif : un jeu sans blindage garde son empreinte d'avant.
   const entries = [...set.entries].map((e) => `${e.shape}.${e.color}.${e.count}${e.armored === true ? '.blinde' : ''}`).sort();
-  return JSON.stringify({ shapes, entries });
+  // La taille de grille ne s'ajoute que si elle diffère de 10 : un jeu sans réglage (ou réglé sur 10) garde son empreinte d'avant.
+  const size = gridSizeOf(set);
+  return JSON.stringify(size === DEFAULT_GRID_SIZE ? { shapes, entries } : { shapes, entries, grid: size });
 }
 
 export function setHash(set: PieceSet): string {

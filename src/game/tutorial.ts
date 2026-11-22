@@ -17,6 +17,7 @@ import { CLASSIC_SET, COLORS } from '../config/pieces';
 import { RULES } from '../config/rules';
 import {
   COL_LABELS,
+  DEFAULT_GRID_SIZE,
   buildGrid,
   catalogOf,
   cellColor,
@@ -44,11 +45,15 @@ import type { KeyValueStore } from './session';
 /** Quelques pièces du jeu Classique (mêmes formes, mêmes couleurs). */
 const WANTED = ['carre.orange', 'tri1.rouge', 'tri1.orange', 'barre2.jaune', 'barre3.bleu', 'barre2.vert', 'L3.mauve'];
 
+/** Le tutoriel se joue toujours sur une grille de 10 × 10 (leçons écrites pour cette taille). */
+export const TUTORIAL_GRID_SIZE = DEFAULT_GRID_SIZE;
+
 export const TUTORIAL_SET: PieceSet = {
   id: 'tutoriel',
   name: 'Tutoriel',
   shapes: CLASSIC_SET.shapes,
   entries: CLASSIC_SET.entries.filter((e) => WANTED.includes(`${e.shape}.${e.color}`)),
+  gridSize: TUTORIAL_GRID_SIZE, // le tutoriel garde toujours une grille de 10 × 10
 };
 
 export const TUTORIAL_CATALOG = catalogOf(TUTORIAL_SET);
@@ -463,7 +468,7 @@ export function castReveal(lesson: Lesson, lab: LabState, cell: Cell): { lab: La
 
 /** Radar (non utilisé par une étape, gardé pour les tests de cohérence avec le moteur). */
 export function radarCount(lesson: Lesson, lab: LabState, axis: 'row' | 'col', index: number): number {
-  return occupiedCells(lessonGrid(lesson, lab), lineCells(axis, index)).length;
+  return occupiedCells(lessonGrid(lesson, lab), lineCells(axis, index, TUTORIAL_GRID_SIZE)).length;
 }
 
 // ---------- validation d'une étape ----------

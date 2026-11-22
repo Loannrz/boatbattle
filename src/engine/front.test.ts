@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { SPELLS, spellDef, spellsFor } from './spells';
 import { frontArmedAt } from './spells';
 import { type Grid } from './board';
-import { type Corner, type Edge, type Side } from './geometry';
+import { DEFAULT_GRID_SIZE, type Corner, type Edge, type Side } from './geometry';
 import { frontCell, traceFront, traceLaser } from './laser';
 
 const N = 10;
@@ -112,10 +112,10 @@ describe('traceFront', () => {
   });
 
   it('frontCell : retrouve la case à partir du bord et de la distance', () => {
-    expect(frontCell(E('top', 4), 4)).toEqual({ r: 3, c: 4 });
-    expect(frontCell(E('bottom', 4), 3)).toEqual({ r: 7, c: 4 });
-    expect(frontCell(E('left', 6), 2)).toEqual({ r: 6, c: 1 });
-    expect(frontCell(E('right', 6), 1)).toEqual({ r: 6, c: 9 });
+    expect(frontCell(E('top', 4), 4, DEFAULT_GRID_SIZE)).toEqual({ r: 3, c: 4 });
+    expect(frontCell(E('bottom', 4), 3, DEFAULT_GRID_SIZE)).toEqual({ r: 7, c: 4 });
+    expect(frontCell(E('left', 6), 2, DEFAULT_GRID_SIZE)).toEqual({ r: 6, c: 1 });
+    expect(frontCell(E('right', 6), 1, DEFAULT_GRID_SIZE)).toEqual({ r: 6, c: 9 });
   });
 });
 

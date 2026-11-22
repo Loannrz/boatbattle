@@ -6,10 +6,11 @@
 
 import '../puzzle.css';
 import { COLORS } from '../../config/pieces';
-import { GRID_SIZE, cellKey, cellLabel, edgeLabel, placementParts, sameEdge, type Claim, type Edge, type Part, type Placement, type Side } from '../../engine';
+import { cellKey, cellLabel, edgeLabel, placementParts, sameEdge, type Claim, type Edge, type Part, type Placement, type Side } from '../../engine';
 import {
   GENERATOR_VERSION,
   PuzzleGame,
+  PUZZLE_GRID_SIZE,
   dateKey,
   displayDate,
   formatTime,
@@ -21,6 +22,7 @@ import {
 } from '../../game/puzzle';
 import { loadPuzzleSave, puzzleStats, savePuzzleDay, type PuzzleResult } from '../../game/puzzleStore';
 import { createBoard, edgeAt, partsThumb, type BoardPiece, type EdgeShade } from '../boardView';
+import { applyDrag, attachMarkDrag } from '../markDrag';
 import { confirmBox, h, icon, toast } from '../dom';
 import { ICONS } from '../icons';
 import { pieceColorCss } from '../themes';
@@ -44,7 +46,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : 
 
 function stepEdge(e: Edge | null, delta: number): Edge {
   if (!e) return { side: 'top', index: 0 };
-  return { side: e.side, index: (e.index + delta + GRID_SIZE) % GRID_SIZE };
+  return { side: e.side, index: (e.index + delta + PUZZLE_GRID_SIZE) % PUZZLE_GRID_SIZE };
 }
 
 function colorChips(colors: string[]): HTMLElement {
@@ -333,7 +335,7 @@ export function renderPuzzle(onBack: () => void): HTMLElement {
   function shootTab(): HTMLElement {
     const cat = game.puzzle.catalog;
     const last = [...game.events].reverse().find((e) => e.kind === 'shot');
-    const board = createBoard({
+    const board = createBoard({ size: PUZZLE_GRID_SIZE,
       catalog: cat,
       gutter: 'buttons',
       label: 'Grille cachée : touche un bord pour viser. Au clavier : flèches pour choisir, Entrée pour tirer.',
@@ -346,7 +348,7 @@ export function renderPuzzle(onBack: () => void): HTMLElement {
     board.svg.setAttribute('tabindex', '0');
     board.svg.addEventListener('click', (e) => {
       const cell = board.rawCellAt(e.clientX, e.clientY);
-      const edge = cell && edgeAt(cell);
+      const edge = cell && edgeAt(cell, PUZZLE_GRID_SIZE);
       if (!edge) return;
       selectedEdge = edge;
       render();
@@ -487,7 +489,7 @@ export function renderPuzzle(onBack: () => void): HTMLElement {
         },
       });
     } else {
-      const board = createBoard({
+      const board = createBoard({ size: PUZZLE_GRID_SIZE,
         catalog: cat,
         gutter: 'labels',
         label: 'Carnet : touche une case pour la marquer',
@@ -496,9 +498,17 @@ export function renderPuzzle(onBack: () => void): HTMLElement {
         marks: game.marks,
         edgeShades: shotShades(game.events),
       });
+      const covered = (g: Placement, erased: ReadonlySet<string>) => placementParts(g, cat).some((c) => erased.has(cellKey(c)));
+      attachMarkDrag(board, {
+        tool,
+        marks: game.marks,
+        piecesWithout: (erased) => [...sunk, ...guessPieces().filter((g) => !covered(g, erased))],
+        setDragging,
+        onCommit: (r) => setNotes(applyDrag(game.marks, r), r.erased.size ? game.guesses.filter((g) => !covered(g, r.erased)) : game.guesses),
+      });
       board.svg.addEventListener('click', (e) => {
         const cell = board.rawCellAt(e.clientX, e.clientY);
-        if (!cell || cell.r < 0 || cell.c < 0 || cell.r >= GRID_SIZE || cell.c >= GRID_SIZE) return;
+        if (!cell || cell.r < 0 || cell.c < 0 || cell.r >= PUZZLE_GRID_SIZE || cell.c >= PUZZLE_GRID_SIZE) return;
         const k = cellKey(cell);
         const marks = { ...game.marks };
         if (tool === 'erase') {
@@ -520,7 +530,7 @@ export function renderPuzzle(onBack: () => void): HTMLElement {
       toolbar,
       tool === 'shapes'
         ? h('p', { class: 'muted small' }, `Pose une forme supposée, sélectionne-la puis « Déclarer ». Si c’est juste, la pièce est coulée. ${PENALTY}`)
-        : h('p', { class: 'muted small' }, 'Touche une case pour la marquer. Dans la marge : point = entrée de tes tirs, rond = sortie (en rouge : ton dernier tir).'),
+        : h('p', { class: 'muted small' }, 'Touche une case pour la marquer, ou glisse pour en marquer plusieurs (appui long sur téléphone). Dans la marge : point = entrée de tes tirs, rond = sortie (en rouge : ton dernier tir).'),
       boardEl,
       inventory(),
       h(
@@ -541,7 +551,7 @@ export function renderPuzzle(onBack: () => void): HTMLElement {
 
   function resultView(): HTMLElement[] {
     const r = result!;
-    const board = createBoard({
+    const board = createBoard({ size: PUZZLE_GRID_SIZE,
       catalog: game.puzzle.catalog,
       gutter: 'labels',
       label: 'Solution du puzzle',

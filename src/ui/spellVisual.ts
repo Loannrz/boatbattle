@@ -2,6 +2,7 @@
 
 import { COLORS } from '../config/pieces';
 import {
+  DEFAULT_GRID_SIZE,
   centerCells,
   diagCells,
   frontCell,
@@ -21,6 +22,12 @@ import { spellName } from './spellText';
 const hex = (c: string | undefined | null) => (c && COLORS[c] ? pieceColorCss(c, COLORS[c].hex) : undefined);
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 const middle = <T,>(a: T[]): T => a[Math.floor(a.length / 2)];
+/** Case du carré (liste ligne par ligne) juste en haut à gauche de son centre : (1, 1) d'un 4 × 4, (0, 0) d'un 2 × 2. */
+const squareMiddle = <T,>(a: T[]): T => {
+  const span = Math.round(Math.sqrt(a.length));
+  const m = Math.floor((span - 1) / 2);
+  return a[m * span + m];
+};
 
 function withText(cells: Cell[], at: Cell | undefined, text: string): { r: number; c: number; text?: string }[] {
   return cells.map((c) => (at && c.r === at.r && c.c === at.c ? { ...c, text } : c));
@@ -28,8 +35,8 @@ function withText(cells: Cell[], at: Cell | undefined, text: string): { r: numbe
 
 const edgeBand = (e: Edge): Overlay => ({ kind: 'band', axis: e.side === 'top' || e.side === 'bottom' ? 'col' : 'row', index: e.index });
 
-/** Ce qu'un sort lancé montre sur la grille (la même image pour le lanceur et pour la cible). */
-export function spellOverlays(e: TurnEntry, selfSpell?: string): Overlay[] {
+/** Ce qu'un sort lancé montre sur la grille (la même image pour le lanceur et pour la cible). `size` : côté de la grille de la partie. */
+export function spellOverlays(e: TurnEntry, size: number, selfSpell?: string): Overlay[] {
   const a = e.action;
   const r = e.result;
   if (a.kind !== 'spell' || r.kind !== 'spell') return [];
@@ -52,24 +59,24 @@ export function spellOverlays(e: TurnEntry, selfSpell?: string): Overlay[] {
     case 'histo':
       return [{ kind: 'bars', axis: a.opt === 'col' ? 'col' : 'row', counts: r.counts ?? [] }];
     case 'sonar': {
-      const z = zoneCells(at.r, at.c);
+      const z = zoneCells(at.r, at.c, size);
       return [{ kind: 'cells', tone: 'zone', cells: withText(z, at, String(count)) }];
     }
     case 'hint':
       return r.r === undefined || r.c === undefined ? [] : [{ kind: 'cells', tone: 'found', cells: [{ r: r.r, c: r.c, fill: hex(r.colors?.[0]) }] }];
     case 'diag': {
-      const d = diagCells(a.opt === 'anti' ? 'anti' : 'main');
+      const d = diagCells(a.opt === 'anti' ? 'anti' : 'main', size);
       return [{ kind: 'cells', tone: 'zone', cells: withText(d, middle(d), String(count)) }];
     }
     case 'half': {
-      const hc = halfCells((a.opt as 'top') ?? 'top');
+      const hc = halfCells((a.opt as 'top') ?? 'top', size);
       return [{ kind: 'cells', tone: 'zone', cells: withText(hc, middle(hc), String(count)) }];
     }
     case 'ring':
-      return [{ kind: 'cells', tone: 'zone', cells: ringCells() }, { kind: 'caption', text: plural(count, 'case occupée', 'cases occupées') }];
+      return [{ kind: 'cells', tone: 'zone', cells: ringCells(size) }, { kind: 'caption', text: plural(count, 'case occupée', 'cases occupées') }];
     case 'center': {
-      const cc = centerCells();
-      return [{ kind: 'cells', tone: 'zone', cells: withText(cc, cc[5], String(count)) }];
+      const cc = centerCells(size);
+      return [{ kind: 'cells', tone: 'zone', cells: withText(cc, squareMiddle(cc), String(count)) }];
     }
     case 'colorscan':
       return [{ kind: 'caption', text: `${plural(count, 'case', 'cases')} ${(COLORS[a.color ?? '']?.name ?? '').toLowerCase()}` }];
@@ -117,12 +124,12 @@ export function spellOverlays(e: TurnEntry, selfSpell?: string): Overlay[] {
 }
 
 /** Ce qu'un Tir de face montre sur la grille : la case où il s'est arrêté, ou la ligne vide. */
-export function shotOverlays(e: TurnEntry): Overlay[] {
+export function shotOverlays(e: TurnEntry, size: number): Overlay[] {
   const a = e.action;
   const r = e.result;
   if (a.kind !== 'shot' || r.kind !== 'shot' || r.front === undefined) return [];
   if (!r.front) return [{ kind: 'band', axis: a.edge.side === 'top' || a.edge.side === 'bottom' ? 'col' : 'row', index: a.edge.index, text: 'rien' }];
-  const cell = frontCell(a.edge, r.front.dist);
+  const cell = frontCell(a.edge, r.front.dist, size);
   return [{ kind: 'cells', tone: 'found', cells: [{ ...cell, fill: hex(r.front.color) }] }, { kind: 'caption', text: `Arrêté à ${plural(r.front.dist, 'case', 'cases')}` }];
 }
 
@@ -139,7 +146,9 @@ export function activeEffects(session: PlayerSession): string[] {
 }
 
 // ---------- démonstrations (cartes de la liste des sorts) ----------
+// Schémas dessinés sur une grille d'exemple de 10 × 10 (createBoard sans jeu : 10 par défaut).
 
+const DEMO = DEFAULT_GRID_SIZE;
 const found = (r: number, c: number, fill: string) => ({ r, c, fill });
 
 export function demoOverlays(id: string): Overlay[] {
@@ -156,21 +165,21 @@ export function demoOverlays(id: string): Overlay[] {
     case 'histo':
       return [{ kind: 'bars', axis: 'row', counts: [1, 3, 0, 2, 4, 1, 0, 2, 3, 1] }];
     case 'sonar':
-      return [zone(zoneCells(4, 4), { r: 4, c: 4 }, '4')];
+      return [zone(zoneCells(4, 4, DEMO), { r: 4, c: 4 }, '4')];
     case 'hint':
       return [{ kind: 'cells', tone: 'found', cells: [found(6, 2, '#d94f4f')] }];
     case 'diag': {
-      const d = diagCells('main');
+      const d = diagCells('main', DEMO);
       return [zone(d, d[5], '3')];
     }
     case 'half': {
-      const hc = halfCells('left');
+      const hc = halfCells('left', DEMO);
       return [zone(hc, hc[22], '9')];
     }
     case 'ring':
-      return [zone(ringCells())];
+      return [zone(ringCells(DEMO))];
     case 'center': {
-      const cc = centerCells();
+      const cc = centerCells(DEMO);
       return [zone(cc, cc[5], '5')];
     }
     case 'colorscan':

@@ -1,4 +1,4 @@
-import { setStats } from '../../engine';
+import { gridSizeOf, setStats } from '../../engine';
 import { h, icon, modal } from '../dom';
 import { ICONS } from '../icons';
 import { activeSet } from '../library';
@@ -12,7 +12,7 @@ export function rulesContent(): HTMLElement {
   return h(
     'div',
     { class: 'rules' },
-    h('p', null, 'Chaque joueur cache ses pièces sur sa grille de 10 × 10 (colonnes A à J, lignes 1 à 10). Tous les joueurs (2 à 4) ont le même jeu de pièces, choisi par celui qui crée la partie.'),
+    h('p', null, 'Chaque joueur cache ses pièces sur sa grille, de 10 × 10 cases en général (colonnes A à J, lignes 1 à 10). Tous les joueurs (2 à 4) ont le même jeu de pièces, choisi par celui qui crée la partie ; le jeu fixe aussi la taille de la grille, de 6 × 6 à 14 × 14.'),
     h('p', null, 'À ton tour, tire un laser depuis un bord : une colonne par le haut ou le bas, ou une ligne par la gauche ou la droite.'),
     h(
       'ul',
@@ -60,7 +60,7 @@ export function renderHome(app: App): HTMLElement {
     tutorialBanner(app),
     resume ? big('Reprendre la partie', resume, ICONS.play, () => app.resume(), 'primary') : null,
     h('h2', { class: 'section-title' }, 'Plusieurs téléphones (2 à 4 joueurs)'),
-    big('Créer une partie', `Jusqu’à 4 joueurs · jeu « ${set.name} » (${stats.pieces} pièces)`, ICONS.link, () => app.startOnline('host'), resume ? 'secondary' : 'primary'),
+    big('Créer une partie', `Jusqu’à 4 joueurs · jeu « ${set.name} » (${stats.pieces} pièces, grille ${gridSizeOf(set)}×${gridSizeOf(set)})`, ICONS.link, () => app.startOnline('host'), resume ? 'secondary' : 'primary'),
     big('Rejoindre une partie', 'Scanne ou colle le code reçu de l’hôte', ICONS.camera, () => app.startOnline('guest')),
     h('h2', { class: 'section-title' }, 'Un seul téléphone'),
     big('Se passer le téléphone', 'Deux joueurs, chacun son tour', ICONS.users, () => app.startLocal()),

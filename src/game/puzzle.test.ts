@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_SETS, CLASSIC_SET, COLOR_IDS } from '../config/pieces';
 import {
-  GRID_SIZE,
+  DEFAULT_GRID_SIZE,
   LIMITS,
   buildGrid,
   pieceDef,
@@ -170,14 +170,14 @@ describe('puzzle du jour : partie et score', () => {
     expect(event.kind === 'shot' && event.exit).toEqual(expected.exit);
     expect(game.shots).toBe(1);
     expect(game.score).toBe(1);
-    expect(game.shoot({ side: 'left', index: GRID_SIZE })).toBeNull();
+    expect(game.shoot({ side: 'left', index: DEFAULT_GRID_SIZE })).toBeNull();
     expect(game.shots).toBe(1);
   });
 
   it('une déclaration fausse ajoute 1 au score', () => {
     const game = new PuzzleGame(puzzle);
     const bad = claimOf(puzzle.catalog.pieces[0].id);
-    bad.cells = bad.cells.map((c) => ({ ...c, r: (c.r + 5) % GRID_SIZE }));
+    bad.cells = bad.cells.map((c) => ({ ...c, r: (c.r + 5) % DEFAULT_GRID_SIZE }));
     const first = game.claim(bad)!;
     expect(first.kind === 'claim' && first.ok).toBe(false);
     game.claim(bad);

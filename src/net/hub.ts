@@ -11,8 +11,8 @@
  *    peut pas se faire passer pour un autre. L'hôte voit passer les messages qu'il relaie
  *    (choix accepté : pas de chiffrement de bout en bout entre invités).
  *
- * Tout ce qui arrive est vérifié (forme, bornes) avant d'être traité ou relayé ; la charge
- * utile est validée par la session destinataire (game/protocol.ts).
+ * Le hub ne vérifie que l'enveloppe (forme, destinataire) avant de relayer : la charge utile
+ * n'est PAS filtrée ici, c'est chaque session destinataire qui la valide (game/protocol.ts).
  */
 
 import { MAX_PLAYERS, type PlayerIndex } from '../engine/turns';

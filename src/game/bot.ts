@@ -4,7 +4,7 @@
  * (sans jamais déclarer de pièce).
  */
 
-import { GRID_SIZE, randomPlacement, sameEdge, type Edge, type Side } from '../engine';
+import { randomPlacement, sameEdge, type Edge, type Side } from '../engine';
 import type { PlayerSession } from './session';
 
 export function driveBot(bot: PlayerSession, delayMs = 900): () => void {
@@ -28,7 +28,7 @@ export function driveBot(bot: PlayerSession, delayMs = 900): () => void {
       }
       const done = bot.state.log.filter((e) => e.by === bot.state.me && e.action.kind === 'shot').map((e) => (e.action as { edge: Edge }).edge);
       const all: Edge[] = [];
-      for (const side of ['top', 'bottom', 'left', 'right'] as Side[]) for (let i = 0; i < GRID_SIZE; i++) all.push({ side, index: i });
+      for (const side of ['top', 'bottom', 'left', 'right'] as Side[]) for (let i = 0; i < bot.gridSize; i++) all.push({ side, index: i });
       const fresh = all.filter((e) => !done.some((d) => sameEdge(d, e)));
       const pool = fresh.length ? fresh : all;
       bot.shoot(pool[Math.floor(Math.random() * pool.length)]);
