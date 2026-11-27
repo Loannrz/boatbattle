@@ -46,7 +46,7 @@ export function fogOrderText(e: TurnEntry, session: PlayerSession): string {
   const me = session.state.me;
   switch (a.spell) {
     case 'freeze':
-      return 'Gel : il rejoue tout de suite, un joueur saute son prochain tour';
+      return e.target === me && e.by !== me ? `Gel : tu sautes ton prochain tour ; ${session.nameOf(e.by)} rejoue tout de suite` : 'Gel : il rejoue tout de suite, un joueur saute son prochain tour';
     case 'relay':
       return a.who === me ? 'Relais : tu joues juste après' : 'Relais : un joueur désigné joue juste après';
     case 'divert':
@@ -68,7 +68,7 @@ export function shownTurns(session: PlayerSession, entries: TurnEntry[]): ShownT
   const out: ShownTurn[] = [];
   for (const e of entries) {
     const level = session.fogOf(e);
-    if (!isListedAt(session.gameMode, level)) continue; // coups reçus : seulement dans « Mon plateau »
+    if (!isListedAt(session.gameMode, level)) continue;
     out.push({ e, level });
   }
   return out;

@@ -10,12 +10,13 @@ import { MODE_PARAMS, sunkBy } from '../../engine/modes';
 import {
   cellKey,
   cellLabel,
+  claimPieces,
+  claimPosition,
   edgeLabel,
   frontCell,
   pieceDef,
   placementParts,
   randomPlacement,
-  rotateParts,
   sameEdge,
   setStats,
   validatePlacement,
@@ -156,42 +157,34 @@ function historyList(entries: TurnEntry[], session: PlayerSession, catalog: Cata
     { class: 'history-list' },
     ...shownTurns(session, entries).map(({ e, level }) => {
       // Brouillard : élimination et sorts publics des autres, sans détail ni cible cachée
-      if (level === 'elim') return h('li', { class: 'theirs' }, h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-bad' }, 'Élimination'), ` ${session.nameOf(e.target)} est éliminé`));
+      if (level === 'elim') return h('li', { class: 'theirs' }, h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-bad' }, 'Élimination'), e.target === st.me ? ' Tu es éliminé' : ` ${session.nameOf(e.target)} est éliminé`));
       if (level === 'order') return h('li', { class: 'theirs' }, h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Sort'), ' ', fogOrderText(e, session)));
       return h('li', { class: e.by === st.me ? 'mine' : e.target === st.me ? 'theirs at-me' : 'theirs' }, turnWho(e, session), turnSummary(e, catalog, session));
     }),
   );
 }
 
-/** Retrouve la position (case de départ et rotation) d'une pièce du jeu qui correspond à une déclaration. */
+/** Retrouve la position (case de départ et rotation) d'une pièce du jeu qui correspond à une déclaration, dans l'orientation déclarée. */
 function placeClaim(c: Claim, def: PieceDef, catalog: Catalog): BoardPiece | null {
   const shape = catalog.shapes[def.shape];
-  if (!shape) return null;
-  const want = c.cells.map((x) => cellKey(x) + (x.corner ?? '')).sort().join('|');
-  const wantCells = c.cells.map(cellKey).sort().join('|');
-  const minR = Math.min(...c.cells.map((x) => x.r));
-  const minC = Math.min(...c.cells.map((x) => x.c));
-  for (let rot = 0; rot < 4; rot++) {
-    const parts = rotateParts(shape.parts, rot as 0 | 1 | 2 | 3).map((p) => ({ ...p, r: p.r + minR, c: p.c + minC }));
-    const got = parts.map((x) => cellKey(x) + (x.corner ?? '')).sort().join('|');
-    const gotCells = parts.map(cellKey).sort().join('|');
-    if (got === want || gotCells === wantCells) return { pieceId: def.id, r: minR, c: minC, rot: rot as 0 | 1 | 2 | 3, style: 'normal' };
-  }
-  return null;
+  const pos = shape ? claimPosition(c, shape) : null;
+  return pos ? { pieceId: def.id, ...pos, style: 'normal' } : null;
 }
 
-/** Retrouve, pour chaque pièce coulée, une pièce du jeu et sa position. */
-export function sunkAsPlacements(claims: Claim[], catalog: Catalog): { placements: BoardPiece[]; ids: Set<string> } {
+/**
+ * Retrouve, pour chaque pièce coulée, une pièce du jeu et sa position. `guesses` (formes supposées du
+ * carnet) : entre pièces identiques, la coulée est celle qu'on a déclarée, les autres formes ne bougent pas.
+ */
+export function sunkAsPlacements(claims: Claim[], catalog: Catalog, guesses: readonly GuessShape[] = []): { placements: BoardPiece[]; ids: Set<string> } {
   const ids = new Set<string>();
   const placements: BoardPiece[] = [];
-  for (const c of claims) {
-    const def = catalog.pieces.find((p) => p.color === c.color && p.shape === c.shape && !ids.has(p.id));
-    const found = def ? placeClaim(c, def, catalog) : null;
+  claimPieces(claims, catalog, guesses).forEach((def, i) => {
+    const found = def ? placeClaim(claims[i], def, catalog) : null;
     if (def && found) {
       ids.add(def.id);
       placements.push(found);
     }
-  }
+  });
   return { placements, ids };
 }
 
@@ -200,17 +193,15 @@ export function sunkAsPlacements(claims: Claim[], catalog: Catalog): { placement
  * (sauf si leur position n'est plus sûre après une Tempête : on garde alors seulement `ids`).
  * `taken` = pièces déjà coulées, à ne pas reprendre.
  */
-export function shieldAsPlacements(infos: ShieldInfo[], catalog: Catalog, taken: ReadonlySet<string>): { placements: BoardPiece[]; ids: Set<string> } {
+export function shieldAsPlacements(infos: ShieldInfo[], catalog: Catalog, taken: ReadonlySet<string>, guesses: readonly GuessShape[] = []): { placements: BoardPiece[]; ids: Set<string> } {
   const ids = new Set<string>();
   const placements: BoardPiece[] = [];
-  for (const info of infos) {
-    const c = info.claim;
-    const def = catalog.pieces.find((p) => p.armored === true && p.color === c.color && p.shape === c.shape && !taken.has(p.id) && !ids.has(p.id));
-    if (!def) continue;
+  claimPieces(infos.map((x) => x.claim), catalog, guesses, (p) => p.armored === true && !taken.has(p.id)).forEach((def, i) => {
+    if (!def) return;
     ids.add(def.id);
-    const found = info.stale ? null : placeClaim(c, def, catalog);
+    const found = infos[i].stale ? null : placeClaim(infos[i].claim, def, catalog);
     if (found) placements.push({ ...found, cracked: true });
-  }
+  });
   return { placements, ids };
 }
 
@@ -335,12 +326,13 @@ function turnBanner(ctx: GameCtx, session: PlayerSession): HTMLElement {
   const cur = session.attackerOf(session.state.log.length);
   const a = cur !== null && cur !== session.state.me ? session.activities[cur] : undefined;
   const rawAct = ctx.mode === 'online' && session.connected && a ? ACTIVITY_TEXT[a] : undefined;
-  const act = rawAct && session.gameMode === 'fog' ? { ic: rawAct.ic, text: 'réfléchit' } : rawAct; // Brouillard : pas de détail sur ce que fait l'autre
+  const fog = session.gameMode === 'fog';
+  const act = rawAct && fog ? { ic: ICONS.question, text: 'réfléchit' } : rawAct; // Brouillard : ni le texte ni l'icône ne disent ce que fait l'autre
   if (act && cur !== null) {
     wrap.append(
       h(
         'div',
-        { class: `activity act-${a}`, role: 'status', 'aria-live': 'polite' },
+        { class: `activity act-${fog ? 'fog' : a}`, role: 'status', 'aria-live': 'polite' },
         h('span', { class: 'act-icon' }, icon(act.ic)),
         h('span', { class: 'act-text' }, `${session.nameOf(cur)} ${act.text}`),
         h('span', { class: 'dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
@@ -706,9 +698,9 @@ export function renderPlaying(app: App, ctx: GameCtx, session: PlayerSession): H
 /** Vignette d'une grille adverse (vue d'ensemble à 3 ou 4 joueurs). */
 function boardCard(app: App, session: PlayerSession, owner: PlayerIndex, mode: 'shoot' | 'notes'): HTMLElement {
   const cat = session.catalog!;
-  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(owner), cat);
-  const shield = shieldAsPlacements(session.visibleShieldClaimsOf(owner), cat, sunk.ids);
   const notes = session.notesFor(owner);
+  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(owner), cat, notes.guesses);
+  const shield = shieldAsPlacements(session.visibleShieldClaimsOf(owner), cat, sunk.ids, notes.guesses);
   const guesses: BoardPiece[] = mode === 'notes' ? notes.guesses.filter((g) => !sunk.ids.has(g.pieceId) && pieceDef(g.pieceId, cat)).map((g) => ({ ...g, style: 'guess' })) : [];
   const dead = !session.isAlive(owner);
   const forced = session.forcedTarget;
@@ -839,7 +831,7 @@ function shootTab(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
 
   if (multi && target === null) {
     const forced = session.forcedTarget;
-    parts.push(h('p', { class: 'muted small' }, myTurn ? (forced !== null ? `Diversion : tu dois viser ${session.nameOf(forced)}. Touche sa grille.` : 'Touche la grille d’un adversaire pour l’agrandir et choisir ta cible.') : 'Toutes les grilles adverses, avec les tirs de tout le monde. Touche une grille pour l’agrandir.'));
+    parts.push(h('p', { class: 'muted small' }, myTurn ? (forced !== null ? `Diversion : tu dois viser ${session.nameOf(forced)}. Touche sa grille.` : 'Touche la grille d’un adversaire pour l’agrandir et choisir ta cible.') : (session.gameMode === 'fog' ? 'Toutes les grilles adverses, avec tes tirs. Touche une grille pour l’agrandir.' : 'Toutes les grilles adverses, avec les tirs de tout le monde. Touche une grille pour l’agrandir.')));
     parts.push(overview(app, session, 'shoot'));
   } else if (target !== null) {
     parts.push(...focusedShoot(app, ctx, session, target, lastMine));
@@ -870,9 +862,9 @@ function focusedShoot(app: App, ctx: GameCtx, session: PlayerSession, target: Pl
   const multi = session.playerCount > 2;
   const blocked = session.targetBlocked(target);
   const canAct = session.isMyTurn && !st.pending && !blocked;
-  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(target), cat);
-  const shield = shieldAsPlacements(session.visibleShieldClaimsOf(target), cat, sunk.ids);
   const notes = session.notesFor(target);
+  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(target), cat, notes.guesses);
+  const shield = shieldAsPlacements(session.visibleShieldClaimsOf(target), cat, sunk.ids, notes.guesses);
   const guesses: BoardPiece[] = notes.guesses.filter((g) => !sunk.ids.has(g.pieceId)).map((g) => ({ ...g, style: 'guess' }));
   const selected = canAct ? app.ui.selectedEdge : null;
   const parts: (HTMLElement | null)[] = [];
@@ -924,7 +916,7 @@ function focusedShoot(app: App, ctx: GameCtx, session: PlayerSession, target: Pl
   if (multi) parts.push(backToAll(app, session, target));
   if (multi && !session.isAlive(target)) parts.push(h('p', { class: 'notice' }, `${session.nameOf(target)} est éliminé : sa grille reste visible, mais on ne peut plus la viser.`));
   else if (multi && blocked && session.isMyTurn && !st.pending) parts.push(h('p', { class: 'notice' }, blocked));
-  if (multi) parts.push(h('p', { class: 'muted small' }, 'Dans la marge : les tirs de tout le monde (point = entrée, rond = sortie, à la couleur du tireur ; en rouge : ton dernier tir).'));
+  if (multi) parts.push(h('p', { class: 'muted small' }, session.gameMode === 'fog' ? 'Dans la marge : tes tirs seulement (point = entrée, rond = sortie ; en rouge : ton dernier tir).' : 'Dans la marge : les tirs de tout le monde (point = entrée, rond = sortie, à la couleur du tireur ; en rouge : ton dernier tir).'));
   parts.push(board.root);
 
   if (canAct) {
@@ -979,8 +971,8 @@ function notesTab(app: App, session: PlayerSession): HTMLElement {
   }
   const notes = session.notesFor(target);
   const tool = app.ui.tool;
-  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(target), cat);
-  const shield = shieldAsPlacements(session.visibleShieldClaimsOf(target), cat, sunk.ids);
+  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(target), cat, notes.guesses);
+  const shield = shieldAsPlacements(session.visibleShieldClaimsOf(target), cat, sunk.ids, notes.guesses);
   const guesses = notes.guesses.filter((g) => !sunk.ids.has(g.pieceId) && pieceDef(g.pieceId, cat));
   const canAct = session.isMyTurn && !st.pending && !session.targetBlocked(target);
   const setNotes = (n: typeof notes) => session.setNotes(target, n);
@@ -1133,7 +1125,8 @@ function boardTab(app: App, session: PlayerSession): HTMLElement {
   const cat = session.catalog!;
   const sunk = session.mySunk;
   const broken = session.myShieldBroken;
-  const received = st.log.filter((e) => e.target === st.me && e.by !== st.me);
+  const fog = session.gameMode === 'fog';
+  const received = fog ? [] : st.log.filter((e) => e.target === st.me && e.by !== st.me); // Brouillard : aucun coup des autres, même sur ma grille
   const viewN = app.ui.viewTurn ?? received[received.length - 1]?.n ?? null;
   const viewed = received.find((e) => e.n === viewN) ?? null;
 
@@ -1178,8 +1171,8 @@ function boardTab(app: App, session: PlayerSession): HTMLElement {
     { class: 'tab-content' },
     h('h2', { class: 'screen-title' }, 'Mon plateau', h('span', { class: 'count' }, `${remaining}/${st.placement.length} pièces à flot`)),
     viewed
-      ? h('div', { class: 'card card-result' }, h('div', { class: 'card-label' }, `Coup reçu n°${received.indexOf(viewed) + 1}${session.gameMode === 'fog' ? '' : `, de ${session.nameOf(viewed.by)}`}`), turnSummary(viewed, cat, session))
-      : h('p', { class: 'muted small' }, 'Tu n’as encore reçu aucun tir.'),
+      ? h('div', { class: 'card card-result' }, h('div', { class: 'card-label' }, `Coup reçu n°${received.indexOf(viewed) + 1}, de ${session.nameOf(viewed.by)}`), turnSummary(viewed, cat, session))
+      : h('p', { class: 'muted small' }, fog ? 'Brouillard : les coups des autres sur ta grille restent cachés.' : 'Tu n’as encore reçu aucun tir.'),
     effects.length ? h('div', { class: 'effects' }, ...effects.map((x) => h('div', { class: 'effect-chip' }, x))) : null,
     board.root,
     received.length
@@ -1198,7 +1191,7 @@ function boardTab(app: App, session: PlayerSession): HTMLElement {
                   'button',
                   { class: 'history-btn', 'aria-pressed': e.n === viewN ? 'true' : 'false', onclick: () => app.setUi({ viewTurn: e.n }) },
                   h('span', { class: 'who' }, `n°${received.indexOf(e) + 1}`),
-                  multi && session.gameMode !== 'fog' ? playerChip(session, e.by, { name: false, small: true }) : null,
+                  multi ? playerChip(session, e.by, { name: false, small: true }) : null,
                   turnSummary(e, cat, session),
                 ),
               ),

@@ -464,8 +464,13 @@ export class App {
     switch (e.type) {
       case 'incoming':
         if (ctx.mode === 'local') return; // affiché au passage du téléphone
+        if (s.gameMode === 'fog') {
+          // Brouillard : aucun coup des autres, même sur ma grille ; seuls les sorts publics sont annoncés (l'élimination vient de l'événement 'eliminated')
+          if (s.fogOf(e.entry) === 'order') toast(fogOrderText(e.entry, s), 'info', 3500);
+          return;
+        }
         buzz(40);
-        toast(s.gameMode === 'fog' ? 'Un coup touche ta grille : voir « Mon plateau ».' : `${s.nameOf(e.entry.by)} : ${describeTurn(e.entry, s)}`, 'info', 4500);
+        toast(`${s.nameOf(e.entry.by)} : ${describeTurn(e.entry, s)}`, 'info', 4500);
         if (this.ui.tab !== 'board') this.ui.unseenIncoming = true;
         break;
       case 'turn':

@@ -65,7 +65,7 @@ function shadesAt(g: HistGame, owner: PlayerIndex, k: number): EdgeShade[] {
   const fog = fogActive(g);
   g.log.slice(0, k).forEach((e, i) => {
     if (e.target !== owner || e.by === owner) return;
-    if (!shotKnown(g, e)) return; // Brouillard : seulement mes tirs et les coups reçus sur ma grille
+    if (!shotKnown(g, e)) return; // Brouillard : seulement mes tirs
     const last = i === k - 1;
     const color = multi && !fog && !(g.mode !== 'local' && e.by === g.me) ? playerColor(e.by) : undefined; // Brouillard : pas d'auteur
     const shots: { edge: Edge; exit: Edge; dist?: number }[] = [];
@@ -201,9 +201,9 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
 
   /** Brouillard : texte d'un tour des autres, sans auteur ni détail (comme dans la liste en partie). */
   function fogStepText(e: TurnEntry, level: string, session: PlayerSession): HTMLElement {
-    if (level === 'elim') return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-bad' }, 'Élimination'), ` ${session.nameOf(e.target)} est éliminé`);
+    if (level === 'elim') return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-bad' }, 'Élimination'), e.target === session.state.me ? ' Tu es éliminé' : ` ${session.nameOf(e.target)} est éliminé`);
     if (level === 'order') return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Sort'), ' ', fogOrderText(e, session));
-    return h('span', { class: 'muted' }, 'Un autre joueur a joué : caché par le Brouillard.');
+    return h('span', { class: 'muted' }, session.playerCount === 2 ? 'L’adversaire a joué : caché par le Brouillard.' : 'Un autre joueur a joué : caché par le Brouillard.');
   }
 
   function reviewView(v: Extract<View, { kind: 'review' }>): HTMLElement[] {
@@ -236,7 +236,7 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
     const ownerSession = own ?? sMe;
     const secretEntry = ownerSession.state.log[k - 1];
     const level = entry ? sMe.fogOf(entry) : 'full';
-    const detail = level === 'full' || level === 'received'; // Brouillard : pas de détail sur les tours cachés des autres
+    const detail = level === 'full'; // Brouillard : pas de détail sur les tours cachés des autres
     const paths = detail && entry && entry.target === owner && secretEntry?.secret ? (secretEntry.secret.paths?.length ? secretEntry.secret.paths : [secretEntry.secret.path]).filter((p) => p.length > 1).map((points) => ({ points })) : [];
     const claimCells = detail && entry && entry.target === owner && entry.action.kind === 'claim' ? entry.action.claim.cells : [];
     const selfSpell = entry ? Object.values(g.views).map((x) => x.self[String(entry.n)]).find(Boolean) : undefined;
@@ -271,7 +271,7 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
     const remaining = known ? own!.state.placement.length - own!.state.placement.filter((p) => sunkIds.has(p.pieceId)).length : null;
     const notes: HTMLElement[] = [];
     if (known && g.approx) notes.push(h('p', { class: 'muted small' }, 'Le placement de départ de cette partie n’a pas été suivi : les pièces sont montrées à leur place de fin.'));
-    if (!known) notes.push(h('p', { class: 'muted small' }, 'On ne voit que ce que tu savais : tirs publics et pièces coulées déclarées. Cette grille n’a pas été montrée.'));
+    if (!known) notes.push(h('p', { class: 'muted small' }, fogActive(g) ? 'On ne voit que ce que tu savais : tes tirs et les pièces que tu as coulées. Cette grille n’a pas été montrée.' : 'On ne voit que ce que tu savais : tirs publics et pièces coulées déclarées. Cette grille n’a pas été montrée.'));
 
     const stepCard = h(
       'div',
@@ -279,8 +279,6 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
       h('div', { class: 'card-label' }, k === 0 ? `Début · ${g.names[g.first]} commence` : `Tour ${k} sur ${N}`),
       entry && (level === 'hidden' || level === 'elim' || level === 'order')
         ? h('div', { class: 'hist-step-body' }, fogStepText(entry, level, sMe))
-        : entry && level === 'received' && fogActive(g)
-        ? h('div', { class: 'hist-step-body' }, h('div', null, h('strong', null, 'Coup reçu'), ' : ', stepText(entry, g, sMe))) // Brouillard : sans auteur
         : entry
         ? h(
             'div',
@@ -298,7 +296,7 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
       { class: 'history-list selectable' },
       ...reviewTurns(fullSession).map(({ e, level: lv }) => {
         const i = e.n;
-        const plain = lv === 'full' || lv === 'received';
+        const plain = lv === 'full';
         return h(
           'li',
           { class: i === k - 1 ? 'active' : '' },

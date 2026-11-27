@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { CLASSIC_SET, TRIANGLES_SET } from '../config/pieces';
+import { BUILTIN_SHAPES, CLASSIC_SET, TRIANGLES_SET } from '../config/pieces';
 import { RULES } from '../config/rules';
 import { placementParts, type Placement } from './board';
-import { checkClaim } from './claim';
+import { checkClaim, claimPieces, claimPosition, type Claim } from './claim';
+import { rotateParts, type Rotation } from './geometry';
 import { attackerAt } from './turns';
 import { catalogOf } from './pieces';
 
@@ -100,5 +101,89 @@ describe('ordre des tours', () => {
     // fausse au même endroit : mauvaise couleur, ou mauvaise forme
     expect(checkClaim(both, sunk, { ...claimY, color: 'vert' }, classic).ok).toBe(false);
     expect(checkClaim(both, sunk, { color: 'mauve', shape: 'L3', cells: placementParts(dead, classic) }, classic).ok).toBe(false); // déjà coulée
+  });
+});
+
+describe('position d’une pièce déclarée (dessin de la pièce coulée)', () => {
+  const ROTS: Rotation[] = [0, 1, 2, 3];
+  const shapeOf = (id: string) => BUILTIN_SHAPES.find((s) => s.id === id)!;
+  /** Déclaration faite comme dans le carnet : les parts de la forme posée, dans leur ordre. */
+  const declared = (id: string, r: number, c: number, rot: Rotation): Claim => ({
+    color: 'rouge',
+    shape: id,
+    cells: rotateParts(shapeOf(id).parts, rot).map((p) => ({ ...p, r: p.r + r, c: p.c + c })),
+  });
+
+  it('petit triangle : garde le coin déclaré dans les 4 orientations', () => {
+    for (const rot of ROTS) expect(claimPosition(declared('tri1', 4, 6, rot), shapeOf('tri1'))).toEqual({ r: 4, c: 6, rot });
+  });
+
+  it('toutes formes, symétriques comprises (barre, grand carré, S) : garde la rotation déclarée, la lettre ne saute pas', () => {
+    for (const id of ['barre3', 'carre2', 'S4', 'tri2', 'L4']) {
+      for (const rot of ROTS) expect(claimPosition(declared(id, 2, 3, rot), shapeOf(id))).toEqual({ r: 2, c: 3, rot });
+    }
+  });
+
+  it('parts dans le désordre : le coin décide de l’orientation', () => {
+    const claim = declared('tri2', 0, 0, 3);
+    const shuffled = { ...claim, cells: [...claim.cells].reverse() };
+    const pos = claimPosition(shuffled, shapeOf('tri2'));
+    expect(pos?.rot).toBe(3);
+  });
+
+  it('petit triangle sans coin (orientation non exigée) : placé quand même', () => {
+    expect(claimPosition({ color: 'rouge', shape: 'tri1', cells: [{ r: 5, c: 5 }] }, shapeOf('tri1'))).toEqual({ r: 5, c: 5, rot: 0 });
+  });
+
+  it('cases qui ne forment pas la pièce : aucune position', () => {
+    expect(claimPosition({ color: 'rouge', shape: 'barre3', cells: [{ r: 0, c: 0 }, { r: 1, c: 1 }, { r: 2, c: 2 }] }, shapeOf('barre3'))).toBeNull();
+  });
+
+  it('déclaration tirée du carnet (placementParts) : même rotation que la forme posée', () => {
+    const p: Placement = { pieceId: 'tri1.rouge.1', r: 3, c: 3, rot: 2 };
+    expect(claimPosition({ color: 'rouge', shape: 'tri1', cells: placementParts(p, classic) }, classic.shapes.tri1)).toEqual({ r: 3, c: 3, rot: 2 });
+  });
+});
+
+describe('pièces identiques : laquelle est coulée (affichage du carnet)', () => {
+  // 3 carrés rouges identiques et 2 barres de 2 bleues blindées
+  const twins = catalogOf({
+    ...CLASSIC_SET,
+    entries: [
+      { shape: 'carre', color: 'rouge', count: 3 },
+      { shape: 'barre2', color: 'bleu', count: 2, armored: true },
+    ],
+  });
+  const square = (r: number, c: number): Claim => ({ color: 'rouge', shape: 'carre', cells: [{ r, c }] });
+  const guess = (n: number, r: number, c: number): Placement => ({ pieceId: `carre.rouge.${n}`, r, c, rot: 0 });
+  const ids = (defs: ({ id: string } | undefined)[]) => defs.map((d) => d?.id ?? null);
+
+  it('la pièce coulée est celle du carnet posée sur les cases déclarées : les autres ne bougent pas', () => {
+    const guesses = [guess(1, 0, 0), guess(2, 5, 5), guess(3, 8, 8)];
+    expect(ids(claimPieces([square(5, 5)], twins, guesses))).toEqual(['carre.rouge.2']);
+    expect(ids(claimPieces([square(8, 8)], twins, guesses))).toEqual(['carre.rouge.3']);
+  });
+
+  it('déclaration sans forme du carnet à cet endroit : une pièce sans forme supposée, pas une déjà posée ailleurs', () => {
+    expect(ids(claimPieces([square(2, 2)], twins, [guess(1, 0, 0), guess(2, 5, 5)]))).toEqual(['carre.rouge.3']);
+  });
+
+  it('une déclaration sans forme ne prend pas la pièce d’une déclaration faite depuis le carnet', () => {
+    const guesses = [guess(1, 0, 0), guess(2, 5, 5), guess(3, 8, 8)];
+    // la première déclaration n'a pas de forme à son emplacement ; la seconde vient de la forme n° 3
+    expect(ids(claimPieces([square(2, 2), square(8, 8)], twins, guesses))).toEqual(['carre.rouge.1', 'carre.rouge.3']);
+  });
+
+  it('sans carnet : la première pièce libre, chacune une seule fois', () => {
+    expect(ids(claimPieces([square(5, 5), square(1, 1)], twins))).toEqual(['carre.rouge.1', 'carre.rouge.2']);
+    expect(ids(claimPieces([square(5, 5), square(1, 1), square(2, 2), square(3, 3)], twins))).toEqual(['carre.rouge.1', 'carre.rouge.2', 'carre.rouge.3', null]);
+  });
+
+  it('`eligible` restreint les pièces possibles (bouclier : pas une pièce déjà coulée)', () => {
+    const bar: Claim = { color: 'bleu', shape: 'barre2', cells: [{ r: 0, c: 0 }, { r: 0, c: 1 }] };
+    expect(ids(claimPieces([bar], twins, [], (p) => p.armored === true && p.id !== 'barre2.bleu.1'))).toEqual(['barre2.bleu.2']);
+    // la forme du carnet posée là désigne la pièce, même blindée
+    const onSpot: Placement = { pieceId: 'barre2.bleu.2', r: 0, c: 0, rot: 0 };
+    expect(ids(claimPieces([bar], twins, [onSpot], (p) => p.armored === true))).toEqual(['barre2.bleu.2']);
   });
 });

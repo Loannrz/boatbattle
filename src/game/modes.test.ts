@@ -156,7 +156,7 @@ describe('mode de l’hôte, validation, sauvegarde', () => {
 });
 
 describe('Brouillard', () => {
-  it('le tir de B sur C n’apparaît pas pour A ; mes tirs oui ; les coups reçus n’ont pas d’auteur affiché ailleurs que sur mon plateau', async () => {
+  it('le tir de B sur C n’apparaît pas pour A ; mes tirs oui ; un tir sur moi est caché aussi', async () => {
     const { sessions: [a, b, c] } = await game(3, 'fog');
     expect(a.shoot(edge(1), 1)).toBe(true);
     await flush();
@@ -172,7 +172,7 @@ describe('Brouillard', () => {
     // vue filtrée de A
     expect(a.fogOf(a.state.log[0])).toBe('full'); // mon tir
     expect(a.fogOf(a.state.log[1])).toBe('hidden'); // B sur C : caché
-    expect(a.fogOf(a.state.log[2])).toBe('received'); // C sur moi : seulement « Mon plateau »
+    expect(a.fogOf(a.state.log[2])).toBe('hidden'); // C sur moi : caché aussi, même sur mon plateau
     // vue de C : le tir de A sur B est caché
     expect(c.fogOf(c.state.log[0])).toBe('hidden');
   });
@@ -191,7 +191,8 @@ describe('Brouillard', () => {
     // élimination : toujours annoncée
     const elim = { by: 1 as PlayerIndex, target: 2 as PlayerIndex, action: { kind: 'claim' }, result: { kind: 'claim', ok: true, eliminated: true } };
     expect(fogLevel('fog', elim, 0)).toBe('elim');
-    expect(fogLevel('fog', { ...elim, target: 0 as PlayerIndex }, 0)).toBe('received');
+    expect(fogLevel('fog', { ...elim, target: 0 as PlayerIndex }, 0)).toBe('elim'); // ma propre élimination reste annoncée
+    expect(fogLevel('fog', { ...elim, result: { kind: 'claim', ok: true, eliminated: false }, target: 0 as PlayerIndex }, 0)).toBe('hidden'); // déclaration qui me vise sans m'éliminer
     expect(fogLevel('standard', elim, 0)).toBe('full');
   });
 
@@ -200,7 +201,10 @@ describe('Brouillard', () => {
     expect(fogLevel('fog', turn('shuffle', 1, 1), 0)).toBe('order');
     expect(fogLevel('fog', turn('freeze', 1, 2), 0)).toBe('order');
     expect(fogLevel('fog', turn('skip', 2, 2), 0)).toBe('order');
-    expect(fogLevel('fog', turn('freeze', 1, 0), 0)).toBe('received');
+    expect(fogLevel('fog', turn('freeze', 1, 0), 0)).toBe('order'); // Gel sur moi : annoncé
+    expect(fogLevel('fog', turn('diag', 1, 0), 0)).toBe('hidden'); // sort privé sur moi
+    expect(fogLevel('fog', { by: 1 as PlayerIndex, target: 0 as PlayerIndex, action: { kind: 'shot' }, result: { kind: 'shot' } }, 0)).toBe('hidden');
+    expect(fogLevel('fog', turn('diag', 0, 1), 0)).toBe('full'); // mes propres tours
     expect(fogLevel('fog', turn('hidden', 1, 2), 0)).toBe('hidden');
     expect(fogLevel('fog', turn('double', 1, 2), 0)).toBe('hidden'); // des tirs
   });

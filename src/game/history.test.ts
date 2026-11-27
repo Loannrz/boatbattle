@@ -362,11 +362,11 @@ describe('historique : Brouillard en revue', () => {
     expect(early.sunkClaimsOf(2)).toHaveLength(1);
     expect(early.visibleShieldClaimsOf(1)).toEqual(early.shieldClaimsOf(1, 0));
 
-    // marges : mes tirs, et les coups reçus sur ma grille (sans auteur) ; pas les coups des autres entre eux
-    expect(g.log.filter((e) => shotKnown(g, e)).every((e) => e.by === 0 || e.target === 0)).toBe(true);
+    // marges : seulement mes tirs
+    expect(g.log.filter((e) => shotKnown(g, e)).every((e) => e.by === 0)).toBe(true);
     expect(shotKnown(g, g.log[1])).toBe(false);
     expect(shotKnown(g, g.log[0])).toBe(true);
-    expect(shotKnown(g, g.log[2])).toBe(true);
+    expect(shotKnown(g, g.log[2])).toBe(false); // Cy sur moi : caché aussi
 
     // liste des tours : mes coups, éliminations, sorts publics ; ni le tir 1, ni les déclarations 4 et 5, ni les coups reçus
     const listed = reviewTurns(full).map(({ e }) => e.n);

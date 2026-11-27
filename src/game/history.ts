@@ -368,7 +368,7 @@ export function fogActive(game: HistGame): boolean {
 
 /**
  * Brouillard en revue : même filtre qu'en partie, vu de ma place (`game.me`). Renvoie les tours à
- * lister, avec leur niveau (full, elim, order ; les coups reçus ne figurent que sur la grille).
+ * lister, avec leur niveau (full, elim, order ; aucun coup des autres, même sur ma grille).
  * `session` est une relecture complète (replaySession(game, set, game.me, log.length)) : son mode de jeu
  * tient déjà compte de fogActive.
  */
@@ -381,9 +381,9 @@ export function reviewTurns(session: PlayerSession): { e: TurnEntry; level: FogL
   return out;
 }
 
-/** Ce tir touche-t-il la grille de `owner` d'une façon que je connaissais (marges de la revue) ? En Brouillard : mes tirs, et les coups reçus sur ma grille (sans auteur). */
+/** Ce tir touche-t-il la grille de `owner` d'une façon que je connaissais (marges de la revue) ? En Brouillard : seulement mes tirs. */
 export function shotKnown(game: HistGame, e: Pick<PublicTurn, 'by' | 'target'>): boolean {
-  return !fogActive(game) || e.by === game.me || e.target === game.me;
+  return !fogActive(game) || e.by === game.me;
 }
 
 /** Placement final d'un joueur dont la grille est connue (null sinon). */
