@@ -90,6 +90,8 @@ export function spellOverlays(e: TurnEntry, size: number, selfSpell?: string): O
       return [{ kind: 'cells', tone: 'empty', cells: (a.cells ?? []).map((x) => ({ r: x.r, c: x.c })) }, { kind: 'caption', text: 'Ressuscitée ailleurs, en secret' }];
     case 'spy':
       return [{ kind: 'caption', text: `${plural(count, 'sort', 'sorts')} en réserve` }];
+    case 'snitch':
+      return [{ kind: 'caption', text: r.last ? `${spellName(r.last.spell)}, tour n°${r.last.n + 1} (il y a ${plural(e.n - r.last.n, 'tour', 'tours')})` : 'Aucun sort secret lancé' }];
     case 'steal':
       return [{ kind: 'caption', text: r.got ? `Volé : ${spellName(r.got)}` : 'Réserve vide' }];
     case 'sabotage':
@@ -192,6 +194,8 @@ export function demoOverlays(id: string): Overlay[] {
       return [2, 3, 4, 5, 6].map((i) => ({ kind: 'band' as const, axis: 'row' as const, index: i }));
     case 'spy':
       return [{ kind: 'caption', text: '3 sorts' }];
+    case 'snitch':
+      return [{ kind: 'caption', text: 'Brume, tour n°4' }];
     case 'steal':
       return [{ kind: 'glyph', text: '⇠' }];
     case 'sabotage':

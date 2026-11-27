@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLASSIC_SET } from '../config/pieces';
 import { DEFAULT_SPELL_CONFIG, attackerAt, catalogOf, forcedTargetAt, placementParts, randomPlacement, seededRandom, validatePlacement, type Placement } from '../engine';
 import { HubGuest, HubHost, type RawLink } from '../net/hub';
-import { PROTOCOL_VERSION, appFingerprint, type PlayerIndex } from './protocol';
+import { PROTOCOL_VERSION, appFingerprint, type PlayerIndex, type PublicTurn } from './protocol';
 import { PlayerSession, freshState, newGameId, type SessionEvent, type TurnEntry } from './session';
 import { createLocalHub, type LocalHub, type Transport } from './transport';
 
@@ -387,6 +387,88 @@ describe('multijoueur : sorts d’ordre des tours', () => {
     expect(errs.some((e) => e.type === 'error')).toBe(true);
     const { sessions: [h3] } = await game(3);
     expect(h3.spellPool).toContain('skip');
+  });
+
+  it('Mouchard : le joueur choisi répond au lanceur, le troisième ne voit rien du résultat', async () => {
+    const { sessions: [a, b, c] } = await game(3);
+    a.shoot({ side: 'top', index: 0 }, 1); // tour 0
+    await flush();
+    b.state.spells.push('fog');
+    expect(b.cast('fog')).toBe(true); // tour 1 : sort secret de Bo
+    await flush();
+    c.state.spells.push('decoy');
+    expect(c.cast('decoy')).toBe(true); // tour 2 : sort secret de Cy
+    await flush();
+    a.state.spells.push('snitch');
+    expect(a.cast('snitch', {}, undefined, 1)).toBe(true); // tour 3, vise Bo
+    await flush();
+    const r = a.state.log[3].result;
+    expect(r.kind === 'spell' && r.last).toEqual({ spell: 'fog', n: 1 });
+    // Cy reçoit le tour masqué : ni le champ `last`, ni le nom du sort secret, ni sa cible logique
+    const seen = c.state.log[3];
+    expect(seen.action).toEqual({ kind: 'spell', spell: 'hidden' });
+    expect(seen.result).toEqual({ kind: 'spell', spell: 'hidden' });
+    expect(JSON.stringify(seen)).not.toMatch(/last|fog|snitch/);
+    // le masquage lui-même (journal public et tour envoyé) : seuls le lanceur et la cible gardent le détail
+    const turn = a.state.log[3] as PublicTurn;
+    expect(PlayerSession.redactFor(turn, 2).result).toEqual({ kind: 'spell', spell: 'hidden' });
+    expect(PlayerSession.redactFor(turn, 0).result).toEqual(turn.result);
+    expect(PlayerSession.redactFor(turn, 1).result).toEqual(turn.result);
+    expect(JSON.stringify(a.publicLogFor(2))).not.toMatch(/last|fog|snitch/);
+  });
+
+  it('Mouchard : le lanceur refuse une réponse mensongère (plus ancienne, null, absente, sort hors partie)', async () => {
+    const { sessions: [a, b, c] } = await game(3);
+    a.shoot({ side: 'top', index: 0 }, 1); // tour 0
+    await flush();
+    b.state.spells.push('fog', 'camouflage');
+    expect(b.cast('fog')).toBe(true); // tour 1
+    await flush();
+    c.shoot({ side: 'top', index: 0 }, 0); // tour 2
+    await flush();
+    a.shoot({ side: 'top', index: 1 }, 1); // tour 3
+    await flush();
+    expect(b.cast('camouflage')).toBe(true); // tour 4 : le dernier sort secret de Bo
+    await flush();
+    c.shoot({ side: 'top', index: 1 }, 0); // tour 5
+    await flush();
+    const errs = events(a);
+    a.state.spells.push('snitch');
+    expect(a.cast('snitch', {}, undefined, 1)).toBe(true); // tour 6
+    const forge = (result: object) => a.receive(JSON.stringify({ t: 'turn', turn: { n: 6, by: 0, target: 1, action: { kind: 'spell', spell: 'snitch' }, result: { kind: 'spell', spell: 'snitch', ...result } } }), 1);
+    const refused = (result: object, silent = false) => {
+      const before = errs.filter((e) => e.type === 'error').length;
+      forge(result);
+      // une réponse sans `last` est écartée dès l'analyse du message (forme invalide), sans événement d'erreur
+      expect(errs.filter((e) => e.type === 'error').length).toBe(before + (silent ? 0 : 1));
+      expect(a.state.log.length).toBe(6);
+      expect(a.state.pending).not.toBeNull(); // la partie attend toujours une réponse valide
+    };
+    refused({ last: { spell: 'fog', n: 1 } }); // plus ancienne
+    refused({ last: null }); // un sort existe
+    refused({}, true); // absente
+    refused({ last: { spell: 'camouflage', n: 3 } }); // mauvais tour
+    await flush(); // la vraie réponse de Bo
+    const r = a.state.log[6].result;
+    expect(r.kind === 'spell' && r.last).toEqual({ spell: 'camouflage', n: 4 });
+  });
+
+  it('Mouchard : un sort absent de la partie est refusé', async () => {
+    const { sessions: [a, b, c] } = await game(3);
+    a.shoot({ side: 'top', index: 0 }, 1);
+    await flush();
+    b.state.spells.push('fog');
+    expect(b.cast('fog')).toBe(true); // tour 1
+    await flush();
+    c.shoot({ side: 'top', index: 0 }, 0);
+    await flush();
+    const errs = events(a);
+    a.state.spells.push('snitch');
+    expect(a.cast('snitch', {}, undefined, 1)).toBe(true); // tour 3
+    a.state.spellCfg = { ...a.state.spellCfg, pool: a.state.spellCfg.pool.filter((id) => id !== 'fog') };
+    a.receive(JSON.stringify({ t: 'turn', turn: { n: 3, by: 0, target: 1, action: { kind: 'spell', spell: 'snitch' }, result: { kind: 'spell', spell: 'snitch', last: { spell: 'fog', n: 1 } } } }), 1);
+    expect(errs.some((e) => e.type === 'error')).toBe(true);
+    expect(a.state.log.length).toBe(3);
   });
 
   it('Espion, Vol et Sabotage visent la réserve du joueur choisi', async () => {

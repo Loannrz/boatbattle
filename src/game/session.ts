@@ -1633,6 +1633,12 @@ export class PlayerSession {
       // qu'il vienne bien d'ELLE et qu'il réponde à MON action (et qu'il ne soit pas masqué).
       if (hidden || from !== turn.target) return 'wait';
       if (s.pending && s.pending.n !== turn.n) return 'wait';
+      const snitchErr = this.snitchError(turn);
+      if (snitchErr) {
+        // `pending` reste en place : la partie attend une réponse valide (ou « Renvoyer »)
+        this.emit({ type: 'error', message: `Journal incohérent reçu de ${this.nameOf(from)} (${snitchErr}) : ignoré.` });
+        return 'invalid';
+      }
       if (s.pending && (!sameJson(s.pending.action, turn.action) || s.pending.target !== turn.target)) {
         this.emit({ type: 'error', message: `Journal incohérent reçu de ${this.nameOf(from)} (action différente) : ignoré.` });
         return 'invalid';
@@ -1715,7 +1721,7 @@ export class PlayerSession {
     if (this.phase !== 'playing') return;
     if (action.kind === 'pass') return; // un tour passé n'est jamais une action à résoudre
     if (action.kind === 'spell' && (action.spell === 'hidden' || action.spell === 'self')) return; // jamais une action à résoudre
-    const probe: PublicTurn = { n, by: from, target: s.me, action, result: action.kind === 'shot' ? { kind: 'shot', exit: { side: 'top', index: 0 }, colors: [] } : action.kind === 'claim' ? { kind: 'claim', ok: false } : { kind: 'spell', spell: action.spell } };
+    const probe: PublicTurn = { n, by: from, target: s.me, action, result: action.kind === 'shot' ? { kind: 'shot', exit: { side: 'top', index: 0 }, colors: [] } : action.kind === 'claim' ? { kind: 'claim', ok: false } : { kind: 'spell', spell: action.spell, ...(action.spell === 'snitch' ? { last: null } : {}) } }; // sonde de forme : le vrai `last` est contrôlé par le lanceur
     const err = this.turnError(probe);
     if (err) {
       this.emit({ type: 'error', message: `Action refusée de ${this.nameOf(from)} (${err}).` });
@@ -1806,6 +1812,41 @@ export class PlayerSession {
     return { shots: [shot], paths: [res.path], hits: res.hit ? [res.hit.pieceId] : [] };
   }
 
+  /** Dernier tour « sort secret » (self, hors passage) de `who` dans mon journal public avant le tour `before`, ou null. */
+  private lastSelfTurn(who: PlayerIndex, before: number): number | null {
+    const log = this.state.log;
+    for (let i = Math.min(before, log.length) - 1; i >= 0; i--) {
+      const e = log[i];
+      if (e.by === who && e.action.kind === 'spell' && e.action.spell === 'self' && !isPass(e)) return e.n;
+    }
+    return null;
+  }
+
+  /**
+   * Mouchard (sur ma grille) : mon dernier sort secret joué avant le tour `before`. Le numéro vient du
+   * journal public ; le nom vient de `selfLog` (écrit avant l'envoi du tour), ou 'unknown' s'il manque
+   * (ancienne sauvegarde, état perdu).
+   */
+  lastSecretSpell(before: number): { spell: string; n: number } | null {
+    const n = this.lastSelfTurn(this.state.me, before);
+    if (n === null) return null;
+    const spell = this.state.selfLog[String(n)];
+    const d = spell ? spellDef(spell) : undefined;
+    return { spell: d && d.target === 'self' ? spell : 'unknown', n };
+  }
+
+  /** Lanceur : la réponse du Mouchard doit être présente et désigner le vrai dernier sort secret de la cible. */
+  private snitchError(turn: PublicTurn): string | null {
+    const r = turn.result;
+    if (r.kind !== 'spell' || r.spell !== 'snitch') return null;
+    if (r.last === undefined) return 'Mouchard : réponse sans résultat';
+    const expected = this.lastSelfTurn(turn.target, turn.n);
+    if (r.last === null) return expected === null ? null : 'Mouchard : la cible a bien lancé un sort secret';
+    if (expected !== r.last.n) return 'Mouchard : mauvais tour de sort secret';
+    if (r.last.spell !== 'unknown' && !this.spellPool.includes(r.last.spell)) return 'Mouchard : sort absent de la partie';
+    return null;
+  }
+
   private resolveSpell(n: number, by: PlayerIndex, a: SpellAction, sunk: Set<string>): TurnEntry {
     const s = this.state;
     const cat = this.catalog!;
@@ -1860,6 +1901,8 @@ export class PlayerSession {
         return done({ count: occupiedCells(grid, centerCells(size)).length });
       case 'spy':
         return done({ count: Math.min(s.spells.length, 1000) });
+      case 'snitch':
+        return done({ last: this.lastSecretSpell(n) });
       case 'sabotage':
       case 'steal': {
         if (!s.spells.length) return done({ got: null });

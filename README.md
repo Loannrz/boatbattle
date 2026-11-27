@@ -86,6 +86,7 @@ Un sort remplace le tir du tour (sauf Gel et Tir de face). Les sorts marqués **
 |---|---|---|
 | Révélation, Loupe, Radar, Histogramme, Prisme, Sonar, Indice, Diagonale, Moitié, Périmètre, Centre, Détecteur | Information sur la grille du joueur visé | privé (lanceur + cible) |
 | Espion, Vol de sort, Sabotage | Réserve de sorts du joueur visé (compte, vol, destruction) | privé |
+| Mouchard | Tu apprends le dernier sort secret lancé par le joueur visé (Brume, Leurre, Pivot…) et à quel tour ; un tour où le joueur passe sans jouer (Munitions limitées, chrono écoulé) ne compte pas. Le numéro du tour est vérifié par le lanceur contre le journal public ; le nom du sort repose sur la bonne foi de la cible, comme pour les autres sorts privés | privé |
 | Silence | Le joueur visé ne peut pas lancer de sort à son prochain tour | privé |
 | Double tir, Salve, Rafale | Plusieurs tirs en un tour sur le joueur visé | public (ce sont des tirs) |
 | Gel | Ne prend pas ton tour : tu rejoues tout de suite, et le joueur visé saute son prochain tour (à deux : tu joues deux tours de suite) | public |
@@ -232,6 +233,7 @@ Accueil, rubrique **Outils** : **Mode test**. Un bac à sable pour essayer les r
 | Puzzle du jour : écran et styles | `src/ui/screens/puzzle.ts`, `src/ui/puzzle.css` |
 | Réactions émojis : liste autorisée, limite de débit | `src/game/emotes.ts` (message `emote` dans `src/game/protocol.ts`, relais et limite dans `src/net/hub.ts`, `sendEmote` dans `src/game/session.ts` ; tests : `src/game/emotes.test.ts`) |
 | Réactions émojis : bouton, panneau, bulles et styles | `src/ui/emotes.ts`, `src/ui/emotes.css` (réglage dans `src/ui/storage.ts` et `src/ui/screens/settings.ts`) |
+| Pièce découverte : animation d'apparition (rebond, éclaboussures, bulle), suivi de ce qui est déjà joué | `src/ui/reveal.ts`, `src/ui/reveal.css` (dessin dans `src/ui/boardView.ts` ; tests : `src/ui/reveal.test.ts`) |
 | Thèmes : variables CSS de chaque thème (couleurs, grille, laser, rendu des couleurs de pièces) | `src/ui/themes.css` |
 | Thèmes : liste, variables obligatoires, choix « automatique », application (`data-theme`, `theme-color`) | `src/ui/themes.ts` (tests : `src/ui/themes.test.ts`) |
 | Thèmes : vignettes et section des Réglages | `src/ui/themeView.ts` ; choix enregistré dans `src/ui/storage.ts` ; script anti-flash dans `index.html` |

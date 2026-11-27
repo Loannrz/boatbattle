@@ -860,6 +860,6 @@ export function describeTurn(e: TurnEntry, session?: PlayerSession): string {
     if (e.result.eliminated) return 'déclaration juste, dernière pièce coulée : éliminé !';
     return RULES.correctClaimPassesTurn ? 'déclaration juste, pièce coulée ; le tour passe.' : 'déclaration juste, pièce coulée ; il rejoue.';
   }
-  if (e.result.kind === 'spell') return `sort : ${describeSpell(e, session?.catalog ?? null, undefined, session ? (i) => session.nameOf(i) : undefined)}.`;
+  if (e.result.kind === 'spell') return `sort : ${describeSpell(e, session?.catalog ?? null, undefined, session ? (i) => session.nameOf(i) : undefined, session?.state.me)}.`;
   return '';
 }

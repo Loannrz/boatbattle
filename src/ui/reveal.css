@@ -1,0 +1,120 @@
+/*
+ * Pièce découverte (déclaration juste sur la grille d'un adversaire) : elle jaillit de l'eau avec un rebond,
+ * éclabousse, lâche trois bulles et dit un petit mot. Environ 1,5 s, sans bloquer les clics ni décaler la mise en page.
+ *
+ * Règles :
+ *  - AUCUNE rotation, nulle part : seulement échelle et translation. La dernière image (transform: none,
+ *    opacité 1) est identique au dessin fixe de la pièce.
+ *  - Chaque rendu reconstruit le SVG : `--rv-t` (délai négatif, posé par boardView) fait reprendre
+ *    l'animation là où elle en était. Elle n'est donc ni rejouée ni coupée. Voir reveal.ts.
+ *  - Couleurs : variables des thèmes seulement (--accent, --paper, --ink, --line-strong).
+ */
+
+.pieces .piece-reveal {
+  transform-box: fill-box;
+  transform-origin: 50% 80%;
+  animation: rv-pop 1100ms cubic-bezier(0.3, 0.7, 0.4, 1) var(--rv-t, 0ms) both;
+}
+
+.reveal-layer,
+.reveal-fx {
+  pointer-events: none;
+}
+.reveal-fx {
+  --water: var(--reveal-water, var(--accent));
+}
+.reveal-fx > * {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+
+.rv-ring {
+  fill: none;
+  stroke: var(--water);
+  stroke-width: 0.8;
+  opacity: 0;
+  animation: rv-ring 760ms ease-out calc(var(--rv-t, 0ms) + 60ms) both;
+}
+.rv-ring-2 {
+  stroke-width: 0.5;
+  animation-delay: calc(var(--rv-t, 0ms) + 220ms);
+}
+.rv-drop {
+  fill: var(--water);
+  opacity: 0;
+  animation: rv-drop 900ms cubic-bezier(0.25, 0.6, 0.5, 1) calc(var(--rv-t, 0ms) + 100ms) both;
+}
+.rv-bubble {
+  fill: none;
+  stroke: var(--water);
+  stroke-width: 0.4;
+  opacity: 0;
+  animation: rv-bubble 1000ms ease-out calc(var(--rv-t, 0ms) + 260ms + var(--bd, 0ms)) both;
+}
+
+.rv-label-pop {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  opacity: 0;
+  animation: rv-label 1050ms cubic-bezier(0.3, 0.7, 0.4, 1) calc(var(--rv-t, 0ms) + 250ms) both;
+}
+.rv-label-bg {
+  fill: var(--paper);
+  stroke: var(--line-strong);
+  stroke-width: 0.35;
+}
+.rv-label-text {
+  fill: var(--ink);
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 3.7px;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+@keyframes rv-pop {
+  0% { transform: translateY(7px) scale(0.35); opacity: 0; }
+  14% { opacity: 1; }
+  30% { transform: translateY(-5px) scale(1.2); }
+  48% { transform: translateY(1px) scale(0.92); }
+  64% { transform: translateY(-1.5px) scale(1.06); }
+  80% { transform: translateY(0) scale(0.99); }
+  100% { transform: none; opacity: 1; }
+}
+@keyframes rv-ring {
+  0% { transform: scale(0.45); opacity: 0.9; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+@keyframes rv-drop {
+  0% { transform: translate(0, 0) scale(0.3); opacity: 0; }
+  12% { opacity: 1; }
+  55% { transform: translate(calc(var(--dx) * 0.8), calc(var(--dy) - 5px)) scale(1); opacity: 1; }
+  100% { transform: translate(var(--dx), calc(var(--dy) + 6px)) scale(0.8); opacity: 0; }
+}
+@keyframes rv-bubble {
+  0% { transform: translateY(0) scale(0.6); opacity: 0; }
+  25% { opacity: 0.85; }
+  100% { transform: translateY(-9px) scale(1.15); opacity: 0; }
+}
+@keyframes rv-label {
+  0% { transform: translateY(3px) scale(0.4); opacity: 0; }
+  14% { transform: translateY(0) scale(1.12); opacity: 1; }
+  24% { transform: scale(1); }
+  80% { transform: translateY(-1px); opacity: 1; }
+  100% { transform: translateY(-3px); opacity: 0; }
+}
+@keyframes rv-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Mouvement réduit : un simple fondu de la pièce, sans effets. */
+@media (prefers-reduced-motion: reduce) {
+  /* !important : la règle globale de styles.css ramène toute durée d'animation à 0,01 ms. */
+  .pieces .piece-reveal {
+    animation: rv-fade 400ms linear var(--rv-t, 0ms) both !important;
+  }
+  .reveal-layer {
+    display: none;
+  }
+}

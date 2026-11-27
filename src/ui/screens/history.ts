@@ -195,7 +195,8 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
   /** Texte d'un tour, avec le sort secret que ce téléphone connaît. */
   function stepText(e: TurnEntry, g: HistGame, session: PlayerSession): HTMLElement {
     const self = e.result.kind === 'spell' && e.result.spell === 'self' ? Object.values(g.views).map((v) => v.self[String(e.n)]).find(Boolean) : undefined;
-    if (self) return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Sort'), ' ', describeSpell(e, session.catalog, self, (i) => session.nameOf(i)));
+    if (self) return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Sort'), ' ', describeSpell(e, session.catalog, self, (i) => session.nameOf(i), session.state.me));
+    if (e.result.kind === 'spell' && e.result.spell === 'snitch') return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Sort'), ' ', describeSpell(e, session.catalog, undefined, (i) => session.nameOf(i), session.state.me));
     return turnSummary(e, session.catalog, session);
   }
 

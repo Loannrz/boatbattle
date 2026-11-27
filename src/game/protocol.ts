@@ -89,6 +89,8 @@ export interface SpellResult {
   piece?: { id: string; shape: string; color: string } | null;
   /** Vol de sort, Sabotage : sort pris ou détruit (null = réserve vide). */
   got?: string | null;
+  /** Mouchard : dernier sort secret lancé par le joueur visé (`n` = numéro du tour, à partir de 0 ; `spell: 'unknown'` si la cible a perdu son nom), ou null s'il n'en a lancé aucun. Obligatoire pour ce sort. */
+  last?: { spell: string; n: number } | null;
 }
 
 /** Ce que fait un joueur en ce moment (information éphémère, jamais sauvegardée). */
@@ -261,6 +263,12 @@ const isGhostCount = (x: unknown) => x === undefined || isInt(x, 0, LIMITS.maxPi
 
 const isSpellId = (x: unknown): x is string => typeof x === 'string' && (x === 'self' || x === 'hidden' || SPELL_IDS.includes(x));
 
+/** Sort secret (« self ») connu : seuls ceux-là peuvent être révélés par le Mouchard. */
+const isSecretSpellId = (x: string): boolean => {
+  const d = spellDef(x);
+  return !!d && d.target === 'self' && d.visibility === 'secret';
+};
+
 function isValidSpellResult(r: Record<string, unknown>, size: number): boolean {
   if (!isSpellId(r.spell)) return false;
   if (r.occ !== undefined && typeof r.occ !== 'boolean') return false;
@@ -282,6 +290,11 @@ function isValidSpellResult(r: Record<string, unknown>, size: number): boolean {
     if (!(isObj(p) && isShortText(p.id, 120) && /^x\d+\./.test(p.id) && isShortText(p.shape, LIMITS.maxId) && isColor(p.color))) return false;
   }
   if (r.got !== undefined && r.got !== null && !(typeof r.got === 'string' && SPELL_IDS.includes(r.got))) return false;
+  if (r.spell === 'snitch' && r.last === undefined) return false; // le Mouchard répond toujours (null = aucun sort secret)
+  if (r.last !== undefined) {
+    if (r.spell !== 'snitch') return false; // seul le Mouchard porte ce champ
+    if (r.last !== null && !(isObj(r.last) && typeof r.last.spell === 'string' && (r.last.spell === 'unknown' || isSecretSpellId(r.last.spell)) && isInt(r.last.n, 0, MAX_TURNS))) return false;
+  }
   return true;
 }
 
@@ -314,6 +327,7 @@ export function isValidTurn(e: unknown, size: number = DEFAULT_GRID_SIZE): e is 
   const r = e.result as Result;
   if (a.kind !== r.kind) return false;
   if (a.kind === 'spell' && r.kind === 'spell' && a.spell !== r.spell) return false;
+  if (r.kind === 'spell' && r.last && r.last.n >= e.n) return false; // le sort révélé a été lancé avant ce tour
   if (a.kind === 'shot' && r.kind === 'shot' && (a.front === true) !== (r.front !== undefined)) return false; // résultat de face seulement pour un tir de face
   return true;
 }

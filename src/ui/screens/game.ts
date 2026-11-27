@@ -46,6 +46,8 @@ import { clockBadge, timeoutNote } from '../turnClockView';
 import { turnLimitLabel } from '../../game/turnClock';
 import { playerColor, type App, type GameCtx } from '../app';
 import { emoteButton } from '../emotes';
+import { RevealTracker, claimKey, revealLabel } from '../reveal';
+import '../reveal.css';
 
 // ---------- textes ----------
 
@@ -97,7 +99,7 @@ export function turnSummary(e: TurnEntry, catalog: Catalog | null, session: Play
   }
   if (e.action.kind === 'spell') {
     const self = e.by === session.state.me ? session.state.selfLog[String(e.n)] : undefined;
-    return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Sort'), ' ', describeSpell(e, catalog, self, (i) => session.nameOf(i)));
+    return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Sort'), ' ', describeSpell(e, catalog, self, (i) => session.nameOf(i), session.state.me));
   }
   if (e.action.kind === 'shot' && e.result.kind === 'shot' && e.result.front !== undefined) {
     // Tir de face : seulement la couleur et la distance (jamais le type de pièce ni la sortie)
@@ -203,6 +205,46 @@ export function shieldAsPlacements(infos: ShieldInfo[], catalog: Catalog, taken:
     if (found) placements.push({ ...found, cracked: true });
   });
   return { placements, ids };
+}
+
+// ---------- pièces découvertes : petite animation d'apparition ----------
+
+const revealTrackers = new WeakMap<PlayerSession, RevealTracker>();
+
+/** Numéro de tour de chaque déclaration juste : les `Claim` de `visibleSunkClaimsOf` sont les mêmes objets que ceux du journal. */
+function claimKeys(session: PlayerSession, claims: readonly Claim[]): (string | undefined)[] {
+  const turnOf = new Map<Claim, number>();
+  for (const e of session.state.log) if (e.action.kind === 'claim') turnOf.set(e.action.claim, e.n);
+  return claims.map((c) => {
+    const n = turnOf.get(c);
+    return n === undefined ? undefined : claimKey(session.state.gameId, n);
+  });
+}
+
+/** Note les déclarations justes visibles sur toutes les grilles adverses (à chaque rendu de la partie). Le premier appel ne rejoue rien. */
+function syncReveals(session: PlayerSession): void {
+  let tracker = revealTrackers.get(session);
+  if (!tracker) revealTrackers.set(session, (tracker = new RevealTracker()));
+  const keys = session.opponents.flatMap((o) => claimKeys(session, session.visibleSunkClaimsOf(o)));
+  tracker.sync(keys.filter((k): k is string => k !== undefined), performance.now());
+}
+
+/** Ajoute l'animation aux pièces tout juste découvertes (lecture seule : les positions ne bougent pas). */
+function withReveals(session: PlayerSession, claims: Claim[], sunk: { placements: BoardPiece[] }, catalog: Catalog, guesses: readonly GuessShape[], label: boolean): BoardPiece[] {
+  const tracker = revealTrackers.get(session);
+  if (!tracker) return sunk.placements;
+  const now = performance.now();
+  const keys = claimKeys(session, claims);
+  const keyOf = new Map<string, string>(); // pieceId -> clé de la déclaration qui l'a coulée
+  claimPieces(claims, catalog, guesses).forEach((def, i) => {
+    const k = keys[i];
+    if (def && k) keyOf.set(def.id, k);
+  });
+  return sunk.placements.map((p) => {
+    const key = keyOf.get(p.pieceId);
+    const elapsed = key === undefined ? undefined : tracker.elapsed(key, now);
+    return elapsed === undefined || key === undefined ? p : { ...p, reveal: { elapsed, label: label ? revealLabel(key) : undefined } };
+  });
 }
 
 /** Tirs reçus par la grille de `owner` (simples ou multiples), par tour : entrée, sortie, tireur. */
@@ -658,6 +700,7 @@ export function renderWaiting(app: App, ctx: GameCtx, session: PlayerSession): H
 // ---------- jeu ----------
 
 export function renderPlaying(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
+  syncReveals(session);
   const tab = app.ui.tab;
   let content: HTMLElement;
   if (tab === 'notes') content = notesTab(app, session);
@@ -699,7 +742,8 @@ export function renderPlaying(app: App, ctx: GameCtx, session: PlayerSession): H
 function boardCard(app: App, session: PlayerSession, owner: PlayerIndex, mode: 'shoot' | 'notes'): HTMLElement {
   const cat = session.catalog!;
   const notes = session.notesFor(owner);
-  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(owner), cat, notes.guesses);
+  const sunkClaims = session.visibleSunkClaimsOf(owner);
+  const sunk = sunkAsPlacements(sunkClaims, cat, notes.guesses);
   const shield = shieldAsPlacements(session.visibleShieldClaimsOf(owner), cat, sunk.ids, notes.guesses);
   const guesses: BoardPiece[] = mode === 'notes' ? notes.guesses.filter((g) => !sunk.ids.has(g.pieceId) && pieceDef(g.pieceId, cat)).map((g) => ({ ...g, style: 'guess' })) : [];
   const dead = !session.isAlive(owner);
@@ -709,7 +753,7 @@ function boardCard(app: App, session: PlayerSession, owner: PlayerIndex, mode: '
     gutter: 'labels',
     label: `Grille de ${session.nameOf(owner)}`,
     className: 'mini-board',
-    pieces: [...sunk.placements, ...shield.placements, ...guesses],
+    pieces: [...(mode === 'shoot' ? withReveals(session, sunkClaims, sunk, cat, notes.guesses, false) : sunk.placements), ...shield.placements, ...guesses],
     marks: mode === 'notes' ? notes.marks : {},
     edgeShades: shotShades(session, owner, mode === 'notes'),
   });
@@ -863,7 +907,8 @@ function focusedShoot(app: App, ctx: GameCtx, session: PlayerSession, target: Pl
   const blocked = session.targetBlocked(target);
   const canAct = session.isMyTurn && !st.pending && !blocked;
   const notes = session.notesFor(target);
-  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(target), cat, notes.guesses);
+  const sunkClaims = session.visibleSunkClaimsOf(target);
+  const sunk = sunkAsPlacements(sunkClaims, cat, notes.guesses);
   const shield = shieldAsPlacements(session.visibleShieldClaimsOf(target), cat, sunk.ids, notes.guesses);
   const guesses: BoardPiece[] = notes.guesses.filter((g) => !sunk.ids.has(g.pieceId)).map((g) => ({ ...g, style: 'guess' }));
   const selected = canAct ? app.ui.selectedEdge : null;
@@ -882,7 +927,7 @@ function focusedShoot(app: App, ctx: GameCtx, session: PlayerSession, target: Pl
     gutter: 'buttons',
     label: canAct ? `Grille de ${session.nameOf(target)} : touche un bord pour viser. Au clavier : flèches pour choisir, Entrée pour tirer.` : `Grille de ${session.nameOf(target)}`,
     className: 'target',
-    pieces: [...sunk.placements, ...shield.placements, ...guesses],
+    pieces: [...withReveals(session, sunkClaims, sunk, cat, notes.guesses, true), ...shield.placements, ...guesses],
     marks: notes.marks,
     edgeShades: shotShades(session, target, false),
     selectedEdge: selected,

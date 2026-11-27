@@ -61,6 +61,7 @@ export const SPELLS: readonly SpellDef[] = [
   { id: 'salve', name: 'Salve', desc: 'Tire par trois bords voisins en un seul tour. Comme tout tir, tout le monde voit le résultat.', target: 'opp', param: 'run', count: 3, visibility: 'public' },
   { id: 'rafale', name: 'Rafale', desc: 'Tire par cinq bords voisins en un seul tour. Comme tout tir, tout le monde voit le résultat.', target: 'opp', param: 'run', count: 5, visibility: 'public' },
   { id: 'spy', name: 'Espion', desc: 'Tu apprends combien de sorts le joueur visé a en réserve.', target: 'opp', param: 'none', visibility: 'private' },
+  { id: 'snitch', name: 'Mouchard', desc: 'Tu apprends le dernier sort secret lancé par le joueur visé, et à quel tour.', target: 'opp', param: 'none', visibility: 'private' },
   { id: 'steal', name: 'Vol de sort', desc: 'Prend un sort au hasard dans la réserve du joueur visé.', target: 'opp', param: 'none', visibility: 'private' },
   { id: 'sabotage', name: 'Sabotage', desc: 'Détruit un sort au hasard dans la réserve du joueur visé.', target: 'opp', param: 'none', visibility: 'private' },
   { id: 'silence', name: 'Silence', desc: 'Le joueur visé ne pourra pas lancer de sort à son prochain tour.', target: 'opp', param: 'none', visibility: 'private' },
@@ -145,8 +146,8 @@ export function sanitizeSpellConfig(x: unknown): SpellConfig | null {
   return { enabled: o.enabled, everyTurns: o.everyTurns as number, onSink: o.onSink, pool };
 }
 
-/** Sorts ajoutés depuis les premiers réglages enregistrés (sans liste `known`) : Tir de face. */
-export const SPELLS_SINCE_LEGACY: readonly string[] = ['front'];
+/** Sorts ajoutés depuis les premiers réglages enregistrés (sans liste `known`) : Tir de face, Mouchard. */
+export const SPELLS_SINCE_LEGACY: readonly string[] = ['front', 'snitch'];
 
 /**
  * Réglages lus de ce téléphone : les sorts NOUVEAUX (inconnus de la liste `known` enregistrée avec

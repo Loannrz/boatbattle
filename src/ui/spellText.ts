@@ -38,7 +38,7 @@ export function frontShotText(edge: Edge, front: { color: string; dist: number }
  * Description courte d'un tour « sort ». `selfSpell` = sort secret lancé par moi (connu de
  * moi seul). `nameOf` donne le nom d'un joueur (Relais, Diversion, sort privé masqué).
  */
-export function describeSpell(e: TurnEntry, catalog: Catalog | null, selfSpell?: string, nameOf?: (i: PlayerIndex) => string): string {
+export function describeSpell(e: TurnEntry, catalog: Catalog | null, selfSpell?: string, nameOf?: (i: PlayerIndex) => string, me?: PlayerIndex): string {
   const a = e.action;
   const r = e.result;
   if (a.kind !== 'spell' || r.kind !== 'spell') return '';
@@ -88,6 +88,15 @@ export function describeSpell(e: TurnEntry, catalog: Catalog | null, selfSpell?:
       return `Centre : ${cells(r.count)}`;
     case 'spy':
       return `Espion : ${plural(r.count ?? 0, 'sort', 'sorts')} en réserve`;
+    case 'snitch': {
+      const you = me !== undefined && e.target === me;
+      const name = you ? 'tu' : who(e.target);
+      if (!r.last) return `Mouchard : ${you ? 'tu n’as' : `${name} n’a`} lancé aucun sort secret`;
+      const ago = plural(e.n - r.last.n, 'tour', 'tours');
+      const has = you ? 'tu as' : `${name} a`;
+      if (r.last.spell === 'unknown') return `Mouchard : ${has} lancé un sort secret au tour n°${r.last.n + 1} (il y a ${ago}), sans qu’on sache lequel`;
+      return `Mouchard : ${has} lancé ${spellName(r.last.spell)} au tour n°${r.last.n + 1} (il y a ${ago})`;
+    }
     case 'sabotage':
       return r.got ? `Sabotage : ${spellName(r.got)} détruit` : 'Sabotage : réserve vide';
     case 'addpiece': {

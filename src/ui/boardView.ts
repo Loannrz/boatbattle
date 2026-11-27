@@ -40,6 +40,11 @@ export interface BoardPiece extends Placement {
   style?: PieceStyle;
   /** Pièce blindée dont le bouclier est brisé (fissure). Le blindage lui-même vient du jeu (`armored`). */
   cracked?: boolean;
+  /**
+   * Pièce tout juste découverte : l'animation d'apparition est déjà jouée depuis `elapsed` ms (elle reprend
+   * là où elle en était après un nouveau rendu). `label` : petite bulle de texte (grilles agrandies seulement).
+   */
+  reveal?: { elapsed: number; label?: string };
 }
 
 /** Aspect blindé d'une pièce : plaque renforcée, ou plaque fissurée si le bouclier est brisé. */
@@ -313,7 +318,68 @@ export function drawPiece(piece: BoardPiece, catalog: Catalog, ox: number, oy: n
   const def = pieceDef(piece.pieceId, catalog);
   if (!def) return s('g');
   const armor: Armor | undefined = def.armored === true ? (piece.cracked ? 'cracked' : 'armored') : undefined;
-  return drawParts(placementParts(piece, catalog), def.color, piece.style ?? 'normal', ox, oy, isGhostShape(catalog.shapes[def.shape]), armor);
+  const g = drawParts(placementParts(piece, catalog), def.color, piece.style ?? 'normal', ox, oy, isGhostShape(catalog.shapes[def.shape]), armor);
+  if (piece.reveal) {
+    // Rebond sans rotation (voir reveal.css). Le délai négatif fait reprendre l'animation là où elle en était.
+    g.classList.add('piece-reveal');
+    g.style.setProperty('--rv-t', `${-Math.round(piece.reveal.elapsed)}ms`);
+  }
+  return g;
+}
+
+/** Effets autour d'une pièce découverte : onde, gouttes, bulles et petite bulle de texte. Aucune rotation. */
+export function drawRevealFx(piece: BoardPiece, catalog: Catalog, ox: number, oy: number): SVGGElement | null {
+  const rv = piece.reveal;
+  if (!rv) return null;
+  const parts = placementParts(piece, catalog);
+  if (!parts.length) return null;
+  const x0 = Math.min(...parts.map((p) => p.c));
+  const x1 = Math.max(...parts.map((p) => p.c)) + 1;
+  const y0 = Math.min(...parts.map((p) => p.r));
+  const y1 = Math.max(...parts.map((p) => p.r)) + 1;
+  const cx = ox + ((x0 + x1) / 2) * U;
+  const cy = oy + ((y0 + y1) / 2) * U;
+  const rx = ((x1 - x0) / 2) * U + 3;
+  const ry = ((y1 - y0) / 2) * U + 3;
+  const g = s('g', { class: 'reveal-fx', 'aria-hidden': 'true', 'pointer-events': 'none' });
+  g.style.setProperty('--rv-t', `${-Math.round(rv.elapsed)}ms`);
+  g.append(s('ellipse', { cx, cy, rx, ry, class: 'rv-ring' }), s('ellipse', { cx, cy, rx, ry, class: 'rv-ring rv-ring-2' }));
+  // gouttes : réparties sur un demi-cercle vers le haut, déterministes (pas de hasard : le rendu reste stable)
+  const drops = 7;
+  for (let i = 0; i < drops; i++) {
+    const a = Math.PI * (0.12 + (0.76 * i) / (drops - 1));
+    const reach = (i % 2 ? 0.8 : 1) * Math.max(rx, ry) * 0.9 + 4;
+    const d = s('circle', { cx, cy, r: i % 3 === 0 ? 1.3 : 0.9, class: 'rv-drop' });
+    // les gouttes restent dans la grille et sa marge (le SVG rogne au-delà)
+    const room = Math.min(ox, 5);
+    const lo = ox - room;
+    const hi = ox + catalog.size * U + room;
+    const dx = Math.min(Math.max(cx + Math.cos(a) * reach, lo), hi) - cx;
+    const dy = Math.min(Math.max(cy - Math.sin(a) * reach, lo), hi) - cy;
+    d.style.setProperty('--dx', `${dx.toFixed(1)}px`);
+    d.style.setProperty('--dy', `${dy.toFixed(1)}px`);
+    g.append(d);
+  }
+  for (let i = 0; i < 3; i++) {
+    const b = s('circle', { cx: cx + (i - 1) * (rx * 0.6), cy: cy - ry * 0.2, r: 1 + (i % 2) * 0.5, class: 'rv-bubble' });
+    b.style.setProperty('--bd', `${i * 90}ms`);
+    g.append(b);
+  }
+  if (rv.label) {
+    const size = (catalog.size ?? 10) * U;
+    const w = rv.label.length * 2.5 + 6;
+    const lx = Math.min(Math.max(cx, ox + w / 2 + 1), ox + size - w / 2 - 1);
+    // au-dessus de la pièce ; sur la première ligne, juste dessous (sinon elle la masquerait)
+    const ly = y0 === 0 ? Math.min(oy + y1 * U + 5, oy + size - 4) : oy + y0 * U - 4;
+    g.append(
+      s(
+        'g',
+        { class: 'rv-label', transform: `translate(${lx.toFixed(1)} ${ly.toFixed(1)})` },
+        s('g', { class: 'rv-label-pop' }, s('rect', { x: -w / 2, y: -3.6, width: w, height: 7.2, rx: 3.6, class: 'rv-label-bg' }), s('text', { x: 0, y: 0.2, class: 'rv-label-text' }, rv.label)),
+      ),
+    );
+  }
+  return g;
 }
 
 /** Vignette SVG de parts, à échelle fixe (`cellPx` pixels par case). */
@@ -528,12 +594,19 @@ export function createBoard(opts: BoardOptions): BoardView {
 
   // pièces
   const pieces = s('g', { class: 'pieces' });
+  const revealLayer = s('g', { class: 'reveal-layer' }); // effets des pièces découvertes, au-dessus de toutes les pièces
   const drawPieces = (list: readonly BoardPiece[] | undefined) => {
     pieces.replaceChildren();
-    if (opts.catalog) for (const p of list ?? []) pieces.append(drawPiece(p, opts.catalog, G, G));
+    revealLayer.replaceChildren();
+    if (!opts.catalog) return;
+    for (const p of list ?? []) {
+      pieces.append(drawPiece(p, opts.catalog, G, G));
+      const fx = drawRevealFx(p, opts.catalog, G, G);
+      if (fx) revealLayer.append(fx);
+    }
   };
   drawPieces(opts.pieces);
-  svg.append(pieces);
+  svg.append(pieces, revealLayer);
 
   // sorts : zones, lignes, barres, légendes
   if (opts.overlays?.length) svg.append(drawOverlays(opts.overlays, G, N));
