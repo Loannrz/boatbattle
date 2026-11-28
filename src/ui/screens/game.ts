@@ -39,7 +39,7 @@ import { createPieceEditor, pieceName } from '../pieceEditor';
 import { gridSizeLabel, gridSizeSentence, setDetails, setSummary } from './settings';
 import { spellsTab } from './spells';
 import { sandboxTab } from './sandbox';
-import { fogOrderText, modeBar, modeCard, shownTurns } from '../modeView';
+import { modeBar, modeCard, shownTurns } from '../modeView';
 import { describeSpell, frontResultText, ghostNote } from '../spellText';
 import { activeEffects, shotOverlays, spellOverlays } from '../spellVisual';
 import { clockBadge, timeoutNote } from '../turnClockView';
@@ -158,9 +158,8 @@ function historyList(entries: TurnEntry[], session: PlayerSession, catalog: Cata
     'ol',
     { class: 'history-list' },
     ...shownTurns(session, entries).map(({ e, level }) => {
-      // Brouillard : élimination et sorts publics des autres, sans détail ni cible cachée
+      // Brouillard : seule l'élimination des autres est annoncée, sans détail
       if (level === 'elim') return h('li', { class: 'theirs' }, h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-bad' }, 'Élimination'), e.target === st.me ? ' Tu es éliminé' : ` ${session.nameOf(e.target)} est éliminé`));
-      if (level === 'order') return h('li', { class: 'theirs' }, h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Sort'), ' ', fogOrderText(e, session)));
       return h('li', { class: e.by === st.me ? 'mine' : e.target === st.me ? 'theirs at-me' : 'theirs' }, turnWho(e, session), turnSummary(e, catalog, session));
     }),
   );
@@ -1168,16 +1167,19 @@ async function declare(app: App, session: PlayerSession, g: GuessShape, target: 
 function boardTab(app: App, session: PlayerSession): HTMLElement {
   const st = session.state;
   const cat = session.catalog!;
-  const sunk = session.mySunk;
-  const broken = session.myShieldBroken;
+  // Affichage : en Brouillard, ma grille reste comme je l'ai placée (ni coulée ni fissurée)
+  const sunk = session.shownMySunk;
+  const broken = session.shownMyShieldBroken;
   const fog = session.gameMode === 'fog';
   const received = fog ? [] : st.log.filter((e) => e.target === st.me && e.by !== st.me); // Brouillard : aucun coup des autres, même sur ma grille
   const viewN = app.ui.viewTurn ?? received[received.length - 1]?.n ?? null;
   const viewed = received.find((e) => e.n === viewN) ?? null;
 
-  // Les pièces coulées sont dessinées d'abord : une pièce à flot posée dessus reste lisible.
+  // Les pièces coulées sont dessinées d'abord : une pièce à flot posée dessus reste lisible. Le tri
+  // suit le vrai état (même en Brouillard, où toutes les pièces s'affichent en style normal).
+  const realSunk = session.mySunk;
   const pieces: BoardPiece[] = [...st.placement]
-    .sort((a, b) => Number(sunk.has(b.pieceId)) - Number(sunk.has(a.pieceId)))
+    .sort((a, b) => Number(realSunk.has(b.pieceId)) - Number(realSunk.has(a.pieceId)))
     .map((p) => ({ ...p, style: sunk.has(p.pieceId) ? 'sunk' : 'normal', cracked: broken.has(p.pieceId) && !sunk.has(p.pieceId) }));
   const allPaths = viewed?.secret?.paths?.length ? viewed.secret.paths : viewed?.secret?.path?.length ? [viewed.secret.path] : [];
   const paths = allPaths.filter((p) => p.length).map((points) => ({ points }));
@@ -1214,10 +1216,10 @@ function boardTab(app: App, session: PlayerSession): HTMLElement {
   return h(
     'div',
     { class: 'tab-content' },
-    h('h2', { class: 'screen-title' }, 'Mon plateau', h('span', { class: 'count' }, `${remaining}/${st.placement.length} pièces à flot`)),
+    h('h2', { class: 'screen-title' }, 'Mon plateau', h('span', { class: 'count' }, fog ? `${st.placement.length} pièces` : `${remaining}/${st.placement.length} pièces à flot`)),
     viewed
       ? h('div', { class: 'card card-result' }, h('div', { class: 'card-label' }, `Coup reçu n°${received.indexOf(viewed) + 1}, de ${session.nameOf(viewed.by)}`), turnSummary(viewed, cat, session))
-      : h('p', { class: 'muted small' }, fog ? 'Brouillard : les coups des autres sur ta grille restent cachés.' : 'Tu n’as encore reçu aucun tir.'),
+      : h('p', { class: 'muted small' }, fog ? 'Brouillard : ta grille reste comme tu l’as placée, les coups des autres sont cachés.' : 'Tu n’as encore reçu aucun tir.'),
     effects.length ? h('div', { class: 'effects' }, ...effects.map((x) => h('div', { class: 'effect-chip' }, x))) : null,
     board.root,
     received.length

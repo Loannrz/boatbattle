@@ -368,7 +368,7 @@ export function fogActive(game: HistGame): boolean {
 
 /**
  * Brouillard en revue : même filtre qu'en partie, vu de ma place (`game.me`). Renvoie les tours à
- * lister, avec leur niveau (full, elim, order ; aucun coup des autres, même sur ma grille).
+ * lister, avec leur niveau (full, elim ; aucun coup des autres, même sur ma grille).
  * `session` est une relecture complète (replaySession(game, set, game.me, log.length)) : son mode de jeu
  * tient déjà compte de fogActive.
  */

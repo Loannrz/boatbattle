@@ -77,19 +77,21 @@ export const MODES: readonly GameModeDef[] = [
   {
     id: 'fog',
     name: 'Brouillard',
-    summary: 'Tu ne vois que tes tirs. Les coups des autres sont cachés, même sur ta grille.',
+    summary: 'Tu ne vois que tes coups. Rien de ce que font les autres, même sur ta grille.',
     goal: 'Le même que Standard : être le dernier à flot. Mais on joue à moitié à l’aveugle.',
     rules: [
       'Les règles de jeu sont celles de Standard. Seul l’affichage change.',
-      'Tu ne vois aucun coup des autres joueurs, même sur ta grille : rien dans les marges, l’historique ou les notifications, et rien de ce qu’ils sont en train de faire. Tu vois seulement l’état de tes pièces (coulées ou fissurées).',
+      'Tu ne vois aucun coup ni aucun sort des autres joueurs : rien dans les marges, l’historique ou les notifications, et rien de ce qu’ils sont en train de faire.',
+      'Ta grille reste affichée comme tu l’as placée (et comme tes propres sorts l’ont changée) jusqu’à la fin de la partie : aucune pièce coulée ni fissurée.',
       'Une élimination est toujours annoncée (« X est éliminé »), sinon on ne saurait plus qui viser.',
-      'Les sorts publics des autres (Tempête, Gel, Saut…) sont annoncés, mais sans leur cible si elle ne te concerne pas.',
       'Un tour passé (temps écoulé) reste visible de tous : il ne révèle rien et explique pourquoi la main change.',
+      'Les effets qui te contraignent s’appliquent quand même (par exemple Diversion : tu dois viser le joueur désigné).',
+      'Une pièce ajoutée (Renfort) ou ressuscitée chez un adversaire apparaît dans ton carnet, sans annonce.',
     ],
     sees: [
       'Tes propres tirs, déclarations et sorts, avec leurs résultats.',
-      '« Mon plateau » : l’état de tes pièces (coulées ou fissurées), sans aucun coup reçu.',
-      'Les éliminations (y compris la tienne) et les sorts publics des autres, sans leur cible si elle ne te concerne pas.',
+      '« Mon plateau » : ta grille comme tu l’as placée (et comme tes sorts l’ont changée), sans pièce coulée ni fissurée et sans aucun coup reçu.',
+      'Les éliminations (y compris la tienne).',
       'Les tours passés (temps écoulé) des autres joueurs.',
       'Rien d’autre : l’hôte relaie tout, donc une app modifiée pourrait tricher. Le jeu reste entre amis.',
     ],
@@ -307,12 +309,9 @@ export function rankingOf(mode: GameModeId, log: readonly ModeTurn[], players: n
  * Comment un tour du journal s'affiche pour `viewer` :
  *  - full : tout (ses propres coups et les tours passés) ;
  *  - elim : seulement « X est éliminé » ;
- *  - order : sort public annoncé, sans cible ni détail ;
- *  - hidden : rien.
+ *  - hidden : rien (aucun coup ni aucun sort des autres, publics ou non).
  */
-export type FogLevel = 'full' | 'elim' | 'order' | 'hidden';
-
-const ORDER_SPELLS = new Set(['freeze', 'skip', 'doubleskip', 'reverse', 'relay', 'divert', 'silenceall', 'shuffle', 'revive', 'addpiece']);
+export type FogLevel = 'full' | 'elim' | 'hidden';
 
 /** Un tour de ce niveau figure-t-il dans la liste des tours ? */
 export function isListedAt(_mode: GameModeId, level: FogLevel): boolean {
@@ -324,6 +323,5 @@ export function fogLevel(mode: GameModeId, e: ModeTurn, viewer: PlayerIndex): Fo
   if (isPass(e)) return 'full'; // un tour passé ne révèle rien et explique pourquoi la main change
   if (e.by === viewer) return 'full';
   if (e.action.kind === 'claim' && e.result.kind === 'claim' && e.result.ok && e.result.eliminated) return 'elim';
-  if (e.action.kind === 'spell' && e.action.spell && ORDER_SPELLS.has(e.action.spell)) return 'order';
   return 'hidden';
 }

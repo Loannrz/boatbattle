@@ -20,6 +20,7 @@ import {
 } from '../engine';
 import { driveBot } from './bot';
 import { appFingerprint, parseMessage, type PlayerIndex } from './protocol';
+import { reviewTurns } from './history';
 import { PlayerSession, freshState, newGameId, type KeyValueStore, type SessionEvent } from './session';
 import { createLocalHub, createLocalPair } from './transport';
 
@@ -196,17 +197,76 @@ describe('Brouillard', () => {
     expect(fogLevel('standard', elim, 0)).toBe('full');
   });
 
-  it('les sorts publics des autres restent annoncés, les sorts privés sont cachés', () => {
+  it('aucun sort des autres n\u2019est annoncé en Brouillard (publics ou privés), les miens restent visibles', () => {
     const turn = (spell: string, by: number, target: number) => ({ by: by as PlayerIndex, target: target as PlayerIndex, action: { kind: 'spell', spell }, result: { kind: 'spell' } });
-    expect(fogLevel('fog', turn('shuffle', 1, 1), 0)).toBe('order');
-    expect(fogLevel('fog', turn('freeze', 1, 2), 0)).toBe('order');
-    expect(fogLevel('fog', turn('skip', 2, 2), 0)).toBe('order');
-    expect(fogLevel('fog', turn('freeze', 1, 0), 0)).toBe('order'); // Gel sur moi : annoncé
-    expect(fogLevel('fog', turn('diag', 1, 0), 0)).toBe('hidden'); // sort privé sur moi
+    for (const spell of ['shuffle', 'freeze', 'skip', 'doubleskip', 'reverse', 'relay', 'divert', 'silenceall', 'revive', 'addpiece', 'diag', 'hidden', 'double']) {
+      expect(fogLevel('fog', turn(spell, 1, 2), 0)).toBe('hidden');
+      expect(fogLevel('fog', turn(spell, 1, 0), 0)).toBe('hidden'); // même quand il me vise (Gel sur moi)
+      expect(fogLevel('fog', turn(spell, 0, 1), 0)).toBe('full'); // mes propres tours
+      expect(fogLevel('standard', turn(spell, 1, 2), 0)).toBe('full');
+    }
     expect(fogLevel('fog', { by: 1 as PlayerIndex, target: 0 as PlayerIndex, action: { kind: 'shot' }, result: { kind: 'shot' } }, 0)).toBe('hidden');
-    expect(fogLevel('fog', turn('diag', 0, 1), 0)).toBe('full'); // mes propres tours
-    expect(fogLevel('fog', turn('hidden', 1, 2), 0)).toBe('hidden');
-    expect(fogLevel('fog', turn('double', 1, 2), 0)).toBe('hidden'); // des tirs
+  });
+
+  it('symétrie : un même journal vu par chaque joueur ne liste que ses tours, les tours passés et les éliminations', async () => {
+    for (const n of [2, 3]) {
+      const { sessions } = await game(n, 'fog');
+      const last = (n - 1) as PlayerIndex;
+      const e = (by: number, target: number, action: object, result: object) => ({ by: by as PlayerIndex, target: target as PlayerIndex, action, result });
+      const claim = { color: 'red', shape: 'x', cells: [] };
+      const log = [
+        e(0, 1, { kind: 'shot' }, { kind: 'shot' }),
+        e(1, 0, { kind: 'claim', claim }, { kind: 'claim', ok: true, eliminated: false }),
+        e(0, 1, { kind: 'claim', claim }, { kind: 'claim', ok: true, eliminated: true }), // élimination
+        e(1, 1, { kind: 'spell', spell: 'shuffle' }, { kind: 'spell' }),
+        e(0, 0, { kind: 'spell', spell: 'freeze' }, { kind: 'spell' }),
+        e(1, 1, { kind: 'spell', spell: 'addpiece' }, { kind: 'spell' }),
+        e(last, last, { kind: 'spell', spell: 'revive' }, { kind: 'spell' }),
+        e(1, 1, { kind: 'pass' }, { kind: 'pass' }), // tour passé
+      ].map((x, i) => ({ n: i, ...x })) as unknown as PlayerSession['state']['log'];
+      for (const s of sessions) {
+        s.state.log = log;
+        const me = s.state.me;
+        for (const { e: turn, level } of reviewTurns(s)) {
+          const mine = turn.by === me;
+          const pass = turn.action.kind === 'pass';
+          const elim = turn.action.kind === 'claim' && turn.result.kind === 'claim' && turn.result.ok && turn.result.eliminated;
+          expect(mine || pass || elim).toBe(true);
+          expect(level).toBe(mine || pass ? 'full' : 'elim');
+        }
+        // aucun sort des autres, que ce soit dans la liste ou parmi les niveaux
+        const spellsByOthers = log.filter((x) => x.action.kind === 'spell' && x.by !== me);
+        expect(spellsByOthers.length).toBeGreaterThan(0);
+        for (const x of spellsByOthers) expect(s.fogOf(x)).toBe('hidden');
+        const listed = reviewTurns(s).map(({ e: x }) => x.n);
+        for (const x of spellsByOthers) expect(listed).not.toContain(x.n);
+        for (const x of log.filter((y) => y.by === me)) expect(listed).toContain(x.n);
+        // l'élimination (n°2) et le tour passé (n°7) sont listés chez tous, même chez ceux qui n'en sont pas l'auteur
+        expect(listed).toContain(2);
+        expect(listed).toContain(7);
+      }
+    }
+  });
+
+  it('accesseur d\u2019affichage : vide en Brouillard (le moteur garde la vraie valeur), identique à mySunk en Standard', async () => {
+    for (const mode of ['fog', 'standard'] as const) {
+      const { sessions: [a, b] } = await game(2, mode);
+      // A coule une pièce de B puis la déclaration passe dans le journal de B
+      expect(a.shoot(edge(0), 1)).toBe(true); // A joue
+      await flush();
+      expect(b.shoot(edge(0), 0)).toBe(true);
+      await flush();
+      expect(claimOne(a, b)).toBe(true);
+      await flush();
+      expect(b.mySunk.size).toBe(1); // vrai état
+      if (mode === 'fog') {
+        expect(b.shownMySunk.size).toBe(0);
+        expect(b.shownMyShieldBroken.size).toBe(0);
+      } else {
+        expect([...b.shownMySunk]).toEqual([...b.mySunk]);
+        expect([...b.shownMyShieldBroken]).toEqual([...b.myShieldBroken]);
+      }
+    }
   });
 
   it('un tour passé (chrono) reste visible de tous en Brouillard, et isPass reconnaît les deux formes', () => {

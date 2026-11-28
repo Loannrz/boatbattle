@@ -9,7 +9,6 @@ import type { PlayerIndex } from '../game/protocol';
 import type { PlayerSession, TurnEntry } from '../game/session';
 import { h } from './dom';
 import { playerChip } from './screens/game';
-import { spellName } from './spellText';
 
 /** Étiquette du mode (rien en Standard) et compteurs utiles au mode. */
 export function modeBar(session: PlayerSession): HTMLElement | null {
@@ -39,31 +38,12 @@ export function modeCard(session: PlayerSession): HTMLElement {
   );
 }
 
-/** Brouillard : texte d'un sort public dont la cible est cachée. */
-export function fogOrderText(e: TurnEntry, session: PlayerSession): string {
-  const a = e.action;
-  if (a.kind !== 'spell') return '';
-  const me = session.state.me;
-  switch (a.spell) {
-    case 'freeze':
-      return e.target === me && e.by !== me ? `Gel : tu sautes ton prochain tour ; ${session.nameOf(e.by)} rejoue tout de suite` : 'Gel : il rejoue tout de suite, un joueur saute son prochain tour';
-    case 'relay':
-      return a.who === me ? 'Relais : tu joues juste après' : 'Relais : un joueur désigné joue juste après';
-    case 'divert':
-      return a.who === me ? 'Diversion : le joueur suivant doit te viser' : 'Diversion : le joueur suivant doit viser un joueur désigné';
-    case 'revive':
-      return 'Résurrection : une pièce revient en jeu à un emplacement secret';
-    default:
-      return spellName(a.spell);
-  }
-}
-
 export interface ShownTurn {
   e: TurnEntry;
   level: FogLevel;
 }
 
-/** Tours à afficher dans l'historique : en Brouillard, seulement les miens, les éliminations et les sorts publics. */
+/** Tours à afficher dans l'historique : en Brouillard, seulement mes tours, les tours passés et les éliminations. */
 export function shownTurns(session: PlayerSession, entries: TurnEntry[]): ShownTurn[] {
   const out: ShownTurn[] = [];
   for (const e of entries) {

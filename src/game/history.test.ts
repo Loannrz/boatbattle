@@ -368,7 +368,7 @@ describe('historique : Brouillard en revue', () => {
     expect(shotKnown(g, g.log[0])).toBe(true);
     expect(shotKnown(g, g.log[2])).toBe(false); // Cy sur moi : caché aussi
 
-    // liste des tours : mes coups, éliminations, sorts publics ; ni le tir 1, ni les déclarations 4 et 5, ni les coups reçus
+    // liste des tours : mes coups et éliminations ; ni le tir 1, ni les déclarations 4 et 5, ni les coups reçus
     const listed = reviewTurns(full).map(({ e }) => e.n);
     expect(listed).toContain(0);
     expect(listed).toContain(3);

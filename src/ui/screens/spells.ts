@@ -115,7 +115,13 @@ async function pickPieceAndSpot(app: App, session: PlayerSession): Promise<{ par
   const def = { id: `x${n}.${choice.shape}.${choice.color}`, shape: choice.shape, color: choice.color, armored: set.entries.some((e) => e.armored === true && e.shape === choice.shape && e.color === choice.color) || undefined };
   const base = session.catalog!;
   const cat = { ...catalogOf(set), pieces: [...base.pieces, def], shapes: base.shapes };
-  const fixed: BoardPiece[] = session.state.placement.map((p) => ({ ...p, style: session.mySunk.has(p.pieceId) ? 'sunk' : 'normal', cracked: session.myShieldBroken.has(p.pieceId) && !session.mySunk.has(p.pieceId) }));
+  // Affichage seulement (Brouillard : ni coulée ni fissurée) ; les pièces coulées restent dessinées d'abord et la pose reste refusée dessus.
+  const shownSunk = session.shownMySunk;
+  const shownBroken = session.shownMyShieldBroken;
+  const realSunk = session.mySunk;
+  const fixed: BoardPiece[] = [...session.state.placement]
+    .sort((a, b) => Number(realSunk.has(b.pieceId)) - Number(realSunk.has(a.pieceId)))
+    .map((p) => ({ ...p, style: shownSunk.has(p.pieceId) ? 'sunk' : 'normal', cracked: shownBroken.has(p.pieceId) && !shownSunk.has(p.pieceId) }));
   const spot = await pickModal<Spot>('Place la nouvelle pièce', (done) => {
     const holder = h('div', null);
     let current: Spot | null = null;

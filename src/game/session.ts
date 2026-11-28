@@ -1022,6 +1022,19 @@ export class PlayerSession {
   }
 
   /**
+   * AFFICHAGE seulement : pièces de ma grille à montrer comme coulées. Vide en Brouillard (ma grille
+   * reste comme je l'ai placée). Le moteur lit `mySunk`, jamais cet accesseur.
+   */
+  get shownMySunk(): Set<string> {
+    return this.state.gameMode === 'fog' ? new Set<string>() : this.mySunk;
+  }
+
+  /** AFFICHAGE seulement : boucliers à montrer comme brisés sur ma grille. Vide en Brouillard. */
+  get shownMyShieldBroken(): Set<string> {
+    return this.state.gameMode === 'fog' ? new Set<string>() : this.myShieldBroken;
+  }
+
+  /**
    * Déclarations justes visant `owner` : pièces coulées et boucliers brisés, vus par le journal
    * public. Une Résurrection retire la pièce coulée (elle revient sans bouclier). Une pièce
    * coulée retire son bouclier brisé (même couleur et forme). Un bouclier brisé garde la
@@ -1072,7 +1085,8 @@ export class PlayerSession {
   /** Brouillard : seuls les boucliers que j'ai brisés comptent sur les grilles des autres. */
   visibleShieldClaimsOf(owner: PlayerIndex): ShieldInfo[] {
     if (this.state.gameMode !== 'fog' || owner === this.state.me) return this.shieldClaimsOf(owner);
-    return this.shieldClaimsOf(owner, this.state.me);
+    // Brouillard : un bouclier que j'ai brisé ne devient pas « incertain » quand l'autre lance une Tempête (elle est cachée)
+    return this.shieldClaimsOf(owner, this.state.me).map((x) => ({ ...x, stale: false }));
   }
 
   /** Pièces adverses que j'ai coulées (partie à deux : compatibilité). */

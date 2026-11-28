@@ -11,7 +11,6 @@ import { playerColor } from '../app';
 import { createBoard, describePieces, type BoardPiece, type EdgeShade } from '../boardView';
 import { confirmBox, h, icon, toast } from '../dom';
 import { ICONS } from '../icons';
-import { fogOrderText } from '../modeView';
 import { describeSpell } from '../spellText';
 import { spellOverlays } from '../spellVisual';
 import { store } from '../storage';
@@ -203,7 +202,6 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
   /** Brouillard : texte d'un tour des autres, sans auteur ni détail (comme dans la liste en partie). */
   function fogStepText(e: TurnEntry, level: string, session: PlayerSession): HTMLElement {
     if (level === 'elim') return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-bad' }, 'Élimination'), e.target === session.state.me ? ' Tu es éliminé' : ` ${session.nameOf(e.target)} est éliminé`);
-    if (level === 'order') return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Sort'), ' ', fogOrderText(e, session));
     return h('span', { class: 'muted' }, session.playerCount === 2 ? 'L’adversaire a joué : caché par le Brouillard.' : 'Un autre joueur a joué : caché par le Brouillard.');
   }
 
@@ -223,11 +221,15 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
     let pieces: BoardPiece[];
     let boardCat = cat;
     let sunkIds = new Set<string>();
+    const ownFog = !!own && owner === g.me && fogActive(g); // Brouillard : ma grille sans coulées ni fissures
     if (own) {
       boardCat = own.catalog!;
-      sunkIds = own.mySunk;
-      const broken = own.myShieldBroken;
-      pieces = [...own.state.placement].sort((a, b) => Number(sunkIds.has(b.pieceId)) - Number(sunkIds.has(a.pieceId))).map((p) => ({ ...p, style: sunkIds.has(p.pieceId) ? ('sunk' as const) : ('normal' as const), cracked: broken.has(p.pieceId) && !sunkIds.has(p.pieceId) }));
+      // Brouillard : ma propre grille reste comme je l'ai placée (ni coulée ni fissurée) ; le tri garde le vrai état
+      const mine = ownFog;
+      const realSunk = own.mySunk;
+      sunkIds = mine ? own.shownMySunk : realSunk;
+      const broken = mine ? own.shownMyShieldBroken : own.myShieldBroken;
+      pieces = [...own.state.placement].sort((a, b) => Number(realSunk.has(b.pieceId)) - Number(realSunk.has(a.pieceId))).map((p) => ({ ...p, style: sunkIds.has(p.pieceId) ? ('sunk' as const) : ('normal' as const), cracked: broken.has(p.pieceId) && !sunkIds.has(p.pieceId) }));
     } else {
       // Brouillard : seulement les pièces que j'ai coulées moi-même sur la grille des autres (comme en partie)
       const sunk = sunkAsPlacements(sMe.visibleSunkClaimsOf(owner), cat);
@@ -278,7 +280,7 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
       'div',
       { class: 'card card-result hist-step' },
       h('div', { class: 'card-label' }, k === 0 ? `Début · ${g.names[g.first]} commence` : `Tour ${k} sur ${N}`),
-      entry && (level === 'hidden' || level === 'elim' || level === 'order')
+      entry && (level === 'hidden' || level === 'elim')
         ? h('div', { class: 'hist-step-body' }, fogStepText(entry, level, sMe))
         : entry
         ? h(
@@ -349,7 +351,7 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
         h('p', { class: 'muted small hist-meta' }, `${dateText(g.t)} · ${modeLabel(g)} · `, outcomeTag(g)),
         stepCard,
         selector,
-        h('h2', { class: 'screen-title' }, ownerName, remaining !== null ? h('span', { class: 'count' }, `${remaining}/${own!.state.placement.length} pièces à flot`) : h('span', { class: 'count' }, `${sunkIds.size} pièce${sunkIds.size > 1 ? 's' : ''} coulée${sunkIds.size > 1 ? 's' : ''}`)),
+        h('h2', { class: 'screen-title' }, ownerName, remaining !== null ? h('span', { class: 'count' }, ownFog ? `${own!.state.placement.length} pièces` : `${remaining}/${own!.state.placement.length} pièces à flot`) : h('span', { class: 'count' }, `${sunkIds.size} pièce${sunkIds.size > 1 ? 's' : ''} coulée${sunkIds.size > 1 ? 's' : ''}`)),
         board.root,
         ...notes,
         h('section', { class: 'history' }, h('h3', null, 'Tous les tours (touche pour y aller)'), list),

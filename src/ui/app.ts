@@ -28,7 +28,6 @@ import { renderHistory } from './screens/history';
 import { HistoryRecorder } from '../game/history';
 import { activeSet, gameModeSetting, spellConfig } from './library';
 import { resolveMode } from '../engine/modes';
-import { fogOrderText } from './modeView';
 import { describeSpell, frontShotText, ghostNote, spellName } from './spellText';
 import { emotesEnabled, store, turnLimit } from './storage';
 
@@ -464,21 +463,14 @@ export class App {
     switch (e.type) {
       case 'incoming':
         if (ctx.mode === 'local') return; // affiché au passage du téléphone
-        if (s.gameMode === 'fog') {
-          // Brouillard : aucun coup des autres, même sur ma grille ; seuls les sorts publics sont annoncés (l'élimination vient de l'événement 'eliminated')
-          if (s.fogOf(e.entry) === 'order') toast(fogOrderText(e.entry, s), 'info', 3500);
-          return;
-        }
+        if (s.gameMode === 'fog') return; // Brouillard : aucun coup ni sort des autres, même sur ma grille (l'élimination vient de l'événement 'eliminated')
         buzz(40);
         toast(`${s.nameOf(e.entry.by)} : ${describeTurn(e.entry, s)}`, 'info', 4500);
         if (this.ui.tab !== 'board') this.ui.unseenIncoming = true;
         break;
       case 'turn':
         if (!isViewer || s.playerCount < 3) return;
-        if (s.gameMode === 'fog') {
-          if (s.fogOf(e.entry) === 'order') toast(fogOrderText(e.entry, s), 'info', 3500); // Brouillard : sorts publics seulement, sans cible cachée
-          return;
-        }
+        if (s.gameMode === 'fog') return; // Brouillard : rien des tours des autres
         toast(`${s.nameOf(e.entry.by)}${e.entry.target !== e.entry.by ? ` → ${s.nameOf(e.entry.target)}` : ''} : ${describeTurn(e.entry, s)}`, 'info', 3500);
         break;
       case 'timeout':

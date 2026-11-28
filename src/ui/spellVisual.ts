@@ -139,9 +139,11 @@ export function shotOverlays(e: TurnEntry, size: number): Overlay[] {
 export function activeEffects(session: PlayerSession): string[] {
   const { fx, silenced } = session.state;
   const out: string[] = [];
-  if (fx.fog) out.push('Brume : le prochain tir traversera ta grille comme si elle était vide');
-  if (fx.decoy) out.push('Leurre : le prochain tir annoncera une fausse couleur');
-  if (fx.camouflage) out.push('Camouflage : la prochaine déclaration sera refusée');
+  // Brouillard : Brume, Leurre et Camouflage disparaissent à la réception d'un coup, leur retrait en trahirait un
+  const fog = session.gameMode === 'fog';
+  if (fx.fog && !fog) out.push('Brume : le prochain tir traversera ta grille comme si elle était vide');
+  if (fx.decoy && !fog) out.push('Leurre : le prochain tir annoncera une fausse couleur');
+  if (fx.camouflage && !fog) out.push('Camouflage : la prochaine déclaration sera refusée');
   if (silenced) out.push('Silence : pas de sort à ton prochain tour');
   if (session.frontArmed) out.push('Tir de face armé : ton prochain tir s’arrête sur la première pièce (perdu si tu lances un autre sort ou déclares)');
   return out;

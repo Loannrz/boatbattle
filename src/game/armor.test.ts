@@ -460,4 +460,41 @@ describe('blindage × Munitions limitées : carnet et passage automatique', () =
       }
     });
   });
+
+  it('Brouillard : le bouclier que j’ai brisé reste à sa place après la Tempête de l’adversaire (Standard : position incertaine)', async () => {
+    for (const mode of ['fog', 'standard'] as const) {
+      const { host, guest } = await duo(undefined, cfg, mode);
+      expect(host.claim(claimOf(guest), 1)).toBe(true); // je brise son bouclier
+      await flush();
+      expect(host.visibleShieldClaimsOf(1)[0].stale).toBe(false);
+      guest.state.spells.push('shuffle');
+      expect(guest.cast('shuffle')).toBe(true);
+      await flush();
+      expect(host.visibleShieldClaimsOf(1)).toHaveLength(1);
+      expect(host.visibleShieldClaimsOf(1)[0].stale).toBe(mode === 'standard');
+    }
+  });
+
+  it('accesseurs d’affichage : bouclier brisé et pièce coulée cachés en Brouillard, le moteur garde le vrai état', async () => {
+    for (const mode of ['fog', 'standard'] as const) {
+      const { host, guest } = await duo(undefined, cfg, mode);
+      expect(host.claim(claimOf(guest), 1)).toBe(true); // bouclier brisé
+      await flush();
+      expect(guest.myShieldBroken.has(BAR)).toBe(true);
+      if (mode === 'fog') expect(guest.shownMyShieldBroken.size).toBe(0);
+      else expect([...guest.shownMyShieldBroken]).toEqual([...guest.myShieldBroken]);
+      expect(guest.shoot({ side: 'top', index: 0 }, 0)).toBe(true);
+      await flush();
+      expect(host.claim(claimOf(guest), 1)).toBe(true); // coulée
+      await flush();
+      expect(guest.mySunk.has(BAR)).toBe(true);
+      if (mode === 'fog') {
+        expect(guest.shownMySunk.size).toBe(0);
+        guest.state.spells.push('revive');
+        expect(guest.spellBlocked('revive')).not.toBe('Aucune de tes pièces n’est coulée.'); // le moteur voit la vraie pièce coulée
+      } else {
+        expect([...guest.shownMySunk]).toEqual([...guest.mySunk]);
+      }
+    }
+  });
 });
