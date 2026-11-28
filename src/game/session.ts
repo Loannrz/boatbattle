@@ -47,6 +47,7 @@ import {
   occupiedCells,
   placementCells,
   placementParts,
+  randomPlacement,
   randomSpot,
   setHash,
   spellDef,
@@ -97,6 +98,7 @@ import {
 import type { Recipient, Transport } from './transport';
 import { EMOTE_RECV_MS, EMOTE_SEND_MS, EmoteLimiter, isEmoteId } from './emotes';
 import { clockLeft, isClockState, sanitizeTurnLimit, type ClockState } from './turnClock';
+import { cleanHandicap, drawHandicap, handicapError, nextHandicapCount, removedOf, type Handicap } from './handicap';
 
 export type Mode = 'online' | 'local' | 'bot';
 
@@ -207,6 +209,11 @@ export interface PlayerState {
   revives: { n: number; id: string }[];
   /** Quel sort j'ai lancé au tour n quand il était secret. */
   selfLog: Record<string, string>;
+  /**
+   * Revanche avec désavantage (décidée et tirée par l'hôte, voir handicap.ts) : joueur pénalisé et
+   * pièces retirées de son jeu. Absent ou null = aucun (ancienne sauvegarde, partie normale).
+   */
+  handicap?: Handicap | null;
 }
 
 export type Phase = 'lobby' | 'review' | 'setup' | 'waiting' | 'playing' | 'over';
@@ -372,6 +379,10 @@ export class PlayerSession {
       // Un seul téléphone (deux joueurs ou robot) : le chrono repart à la reprise, après l'écran de passage.
       st.clock = st.mode === 'online' && isClockState(st.clock) ? st.clock : null;
       st.selfLog ??= {};
+      // Désavantage : absent (ancienne sauvegarde) = aucun ; abîmé = sauvegarde ignorée (on ne devine pas les pièces).
+      if (st.handicap === undefined || st.handicap === null) delete st.handicap;
+      else if (handicapError(st.handicap, st.pieceSet ?? st.proposedSet, st.players.length)) return null;
+      else st.handicap = cleanHandicap(st.handicap);
       return new PlayerSession(st, store, key);
     } catch {
       return null;
@@ -726,6 +737,7 @@ export class PlayerSession {
         mode: s.me === 0 && last ? s.gameMode : undefined,
         players: s.me === 0 ? s.players.map((p) => p.name) : null,
         launched: s.me === 0 ? s.launched : undefined,
+        hc: s.me === 0 && last ? (s.handicap ?? null) : undefined,
       };
       this.send(msg, to);
     });
@@ -858,11 +870,69 @@ export class PlayerSession {
     return this.piecesOf(this.state.me);
   }
 
-  /** Pièces d'un joueur (jeu de base + pièces qu'il a ajoutées par Renfort). */
+  /** Pièces d'un joueur (jeu de base, moins celles que lui retire un désavantage, + pièces qu'il a ajoutées par Renfort). */
   piecesOf(owner: PlayerIndex): PieceDef[] {
     const set = this.state.pieceSet;
     if (!set) return [];
-    return [...catalogOf(set).pieces, ...this.extras.filter((x) => x.owner === owner).map((x) => x.def)];
+    const removed = this.removedOf(owner);
+    return [...catalogOf(set).pieces.filter((p) => !removed.has(p.id)), ...this.extras.filter((x) => x.owner === owner).map((x) => x.def)];
+  }
+
+  // ---------- revanche avec désavantage ----------
+
+  /** Désavantage de la partie (null = aucun). */
+  get handicap(): Handicap | null {
+    return this.state.handicap ?? null;
+  }
+
+  /** Pièces du jeu retirées à `owner` par le désavantage (vide s'il n'est pas pénalisé). */
+  removedOf(owner: PlayerIndex): ReadonlySet<string> {
+    return removedOf(this.state.handicap, owner);
+  }
+
+  /**
+   * Catalogue vu pour la grille de `owner` : le catalogue de la partie sans les pièces qui lui sont
+   * retirées (pour retrouver ses pièces coulées : entre exemplaires identiques, jamais une pièce absente).
+   */
+  catalogFor(owner: PlayerIndex): Catalog | null {
+    const cat = this.catalog;
+    if (!cat) return cat;
+    // Seulement les pièces de `owner` : sans ses pièces retirées ni les Renforts des autres joueurs
+    return { ...cat, pieces: this.piecesOf(owner) };
+  }
+
+  /** Catalogue de MON placement : les pièces que je dois poser (sans mes pièces retirées). */
+  get myCatalog(): Catalog | null {
+    return this.catalogFor(this.state.me);
+  }
+
+  /**
+   * Placement au hasard de mes pièces. Le tirage se fait sur le jeu complet (celui dont on sait
+   * qu'il tient sur la grille), puis on retire mes pièces absentes : il réussit toujours.
+   */
+  randomMyPlacement(random: () => number = Math.random): Placement[] {
+    const cat = this.catalog;
+    if (!cat) return [];
+    const removed = this.removedOf(this.state.me);
+    return randomPlacement(cat, { random }).filter((p) => !removed.has(p.pieceId));
+  }
+
+  /**
+   * Fin de partie : qui serait pénalisé, et de combien, par une revanche avec désavantage
+   * (null = impossible : pas de gagnant, jeu d'une seule pièce).
+   */
+  get nextHandicap(): { p: PlayerIndex; count: number } | null {
+    const w = this.winner;
+    const set = this.state.pieceSet;
+    if (w === null || !set) return null;
+    const count = nextHandicapCount(this.state.handicap, w, set);
+    return count > 0 ? { p: w, count } : null;
+  }
+
+  /** Désavantage reçu de l'hôte, vérifié pour cette partie : undefined = valide ou absent, sinon la raison du refus. */
+  private handicapRefusal(hc: Handicap | null | undefined, set: PieceSet | null, players: number): string | undefined {
+    if (hc === undefined || hc === null) return undefined;
+    return handicapError(hc, set, players) ?? undefined;
   }
 
   /**
@@ -1169,10 +1239,14 @@ export class PlayerSession {
 
   // ---------- actions du joueur ----------
 
-  setPlacement(placement: Placement[]): void {
-    if (this.state.ready) return;
+  /** Pose mes pièces (avant « Prêt »). Refusé (false) si une pièce que le désavantage me retire est posée. */
+  setPlacement(placement: Placement[]): boolean {
+    if (this.state.ready) return false;
+    const removed = this.removedOf(this.state.me);
+    if (placement.some((p) => removed.has(p.pieceId))) return false;
     this.state.placement = placement;
     this.changed();
+    return true;
   }
 
   /** Mode test seulement : remplace mon placement en pleine partie (les règles sont vérifiées par l'appelant). */
@@ -1192,7 +1266,7 @@ export class PlayerSession {
 
   /** Valide le placement complet et annonce "Prêt". Retourne false si invalide. */
   markReady(): boolean {
-    const cat = this.catalog;
+    const cat = this.myCatalog; // désavantage : mes pièces retirées ne se posent pas (« pièce inconnue »)
     if (this.state.ready) return true;
     if (!cat || validatePlacement(this.state.placement, cat, { requireAll: true }).length > 0) return false;
     this.state.ready = true;
@@ -1276,13 +1350,21 @@ export class PlayerSession {
    * de jeu de pièces (`set`) : les invités devront alors l'accepter. `lobby` : rouvre le
    * salon (pour ajouter ou retirer des joueurs) au lieu de relancer tout de suite.
    */
-  startNewGame(set?: PieceSet, cfg?: SpellConfig, lobby = false, limit?: number, gameMode?: GameModeId): boolean {
+  startNewGame(set?: PieceSet, cfg?: SpellConfig, lobby = false, limit?: number, gameMode?: GameModeId, withHandicap = false): boolean {
     const s = this.state;
     if (s.me !== 0) return false;
+    // Revanche avec désavantage : même jeu, mêmes joueurs ; le gagnant perd des pièces, tirées ici par l'hôte.
+    let handicap: Handicap | null = null;
+    if (withHandicap) {
+      const next = this.nextHandicap;
+      if (lobby || !next || !s.pieceSet || (set && setHash(set) !== setHash(s.pieceSet))) return false;
+      handicap = drawHandicap(s.pieceSet, next.p, next.count, () => this.random());
+      if (!handicap) return false;
+    }
     const gameId = newGameId();
-    this.resetFor(gameId, set ?? null, cfg, lobby, limit, gameMode);
+    this.resetFor(gameId, set ?? null, cfg, lobby, limit, gameMode, handicap);
     this.state.myNewGameId = gameId;
-    this.send({ t: 'newgame', gameId, set: this.state.pieceSet, cfg: this.state.spellCfg, limit: this.state.turnLimit ?? 0, mode: this.state.gameMode, lobby }, 'all');
+    this.send({ t: 'newgame', gameId, set: this.state.pieceSet, cfg: this.state.spellCfg, limit: this.state.turnLimit ?? 0, mode: this.state.gameMode, lobby, hc: this.state.handicap ?? null }, 'all');
     this.emit({ type: 'newgame' });
     this.changed();
     return true;
@@ -1294,10 +1376,11 @@ export class PlayerSession {
   }
 
   /** Repart de zéro pour une nouvelle partie, en gardant les joueurs et le jeu (sauf changement). */
-  private resetFor(gameId: string, newSet: PieceSet | null, cfg?: SpellConfig | null, lobby = false, limit?: number | null, gameMode?: GameModeId | null): void {
+  private resetFor(gameId: string, newSet: PieceSet | null, cfg?: SpellConfig | null, lobby = false, limit?: number | null, gameMode?: GameModeId | null, handicap: Handicap | null = null): void {
     const s = this.state;
     const next = freshState(s.mode, s.me, s.myName, gameId, s.pieceSet, cfg ?? s.spellCfg, s.players.map((p) => p.name), limit ?? s.turnLimit ?? 0, gameMode ?? s.gameMode);
     next.launched = s.mode !== 'online' || !lobby;
+    if (handicap) next.handicap = cleanHandicap(handicap); // chaque partie repart sans désavantage (champ absent), sauf revanche avec désavantage
     for (let i = 0; i < next.players.length; i++) {
       next.players[i].setHash = s.players[i].setHash;
       next.players[i].token = s.players[i].token; // les jetons de reconnexion survivent aux revanches
@@ -1374,7 +1457,7 @@ export class PlayerSession {
         this.onTurn(msg.turn, from);
         return;
       case 'newgame':
-        if (from === 0) this.onNewGame(msg.gameId, msg.set, msg.cfg ?? null, msg.lobby === true, msg.limit ?? null, msg.mode ?? DEFAULT_MODE);
+        if (from === 0) this.onNewGame(msg.gameId, msg.set, msg.cfg ?? null, msg.lobby === true, msg.limit ?? null, msg.mode ?? DEFAULT_MODE, msg.hc ?? null);
         return;
       case 'set-accept':
         if (s.me === 0 && msg.hash === this.mySetHash && s.players[from]) {
@@ -1432,10 +1515,16 @@ export class PlayerSession {
     this.changed();
   }
 
-  private onNewGame(gameId: string, set: PieceSet | null, cfg: SpellConfig | null, lobby: boolean, limit: number | null, gameMode: GameModeId): void {
+  private onNewGame(gameId: string, set: PieceSet | null, cfg: SpellConfig | null, lobby: boolean, limit: number | null, gameMode: GameModeId, hc: Handicap | null = null): void {
     const s = this.state;
     if (gameId === s.gameId) return;
-    this.resetFor(gameId, s.me !== 0 ? set : null, s.me !== 0 ? cfg : null, lobby, s.me !== 0 ? limit : null, s.me !== 0 ? gameMode : null);
+    if (s.me === 0) hc = null; // seul l'hôte décide du désavantage
+    const refusal = this.handicapRefusal(hc, set ?? s.pieceSet ?? s.proposedSet, this.playerCount);
+    if (refusal) {
+      this.emit({ type: 'error', message: `Revanche refusée : désavantage invalide reçu de l’hôte (${refusal}).` });
+      return;
+    }
+    this.resetFor(gameId, s.me !== 0 ? set : null, s.me !== 0 ? cfg : null, lobby, s.me !== 0 ? limit : null, s.me !== 0 ? gameMode : null, hc);
     if (this.state.proposedSet) this.emit({ type: 'set-proposed' });
     this.emit({ type: 'newgame' });
     this.sendSyncAll(false);
@@ -1460,13 +1549,18 @@ export class PlayerSession {
         }
       } else if (from === 0 && theirLen === 0 && (this.phase === 'over' || !s.launched || s.log.length === 0)) {
         // l'hôte a lancé une nouvelle partie pendant que nous étions déconnectés
-        this.resetFor(msg.gameId, msg.set, msg.cfg, msg.launched === false, msg.limit, msg.mode ?? DEFAULT_MODE);
+        const refusal = this.handicapRefusal(msg.hc, msg.set ?? s.pieceSet ?? s.proposedSet, msg.players?.length ?? this.playerCount);
+        if (refusal) {
+          this.emit({ type: 'error', message: `Nouvelle partie refusée : désavantage invalide reçu de l’hôte (${refusal}).` });
+          return;
+        }
+        this.resetFor(msg.gameId, msg.set, msg.cfg, msg.launched === false, msg.limit, msg.mode ?? DEFAULT_MODE, msg.hc ?? null);
         this.emit({ type: 'newgame' });
         this.onSync(msg, from);
         return;
       } else if (s.me === 0 && s.myNewGameId === s.gameId && s.log.length === 0) {
         // j'ai lancé une nouvelle partie que cet invité n'a pas reçue : je la renvoie
-        this.send({ t: 'newgame', gameId: s.gameId, set: s.pieceSet, cfg: s.spellCfg, limit: s.turnLimit ?? 0, mode: s.gameMode, lobby: !s.launched }, from);
+        this.send({ t: 'newgame', gameId: s.gameId, set: s.pieceSet, cfg: s.spellCfg, limit: s.turnLimit ?? 0, mode: s.gameMode, lobby: !s.launched, hc: s.handicap ?? null }, from);
         return;
       } else {
         this.emit({ type: 'error', message: 'Ce téléphone joue une autre partie. Lancez une nouvelle partie de chaque côté.' });
@@ -1505,6 +1599,18 @@ export class PlayerSession {
           this.emit({ type: 'set-proposed' });
         }
       }
+    }
+    // Désavantage de la partie (l'hôte décide, comme le mode) : adopté tant que je n'ai ni joué ni validé mon placement.
+    if (from === 0 && s.me !== 0 && msg.hc !== undefined && s.log.length === 0 && !s.ready && !sameJson(msg.hc, s.handicap ?? null)) {
+      const refusal = this.handicapRefusal(msg.hc, msg.set ?? s.pieceSet ?? s.proposedSet, this.playerCount);
+      if (refusal) {
+        this.emit({ type: 'error', message: `Désavantage invalide reçu de l’hôte (${refusal}) : message ignoré.` });
+        return;
+      }
+      if (msg.hc) s.handicap = cleanHandicap(msg.hc);
+      else delete s.handicap;
+      const removed = this.removedOf(s.me);
+      s.placement = s.placement.filter((p) => !removed.has(p.pieceId)); // une pièce qui m'est retirée ne reste pas posée
     }
     if (s.me === 0) {
       s.players[from].setHash = msg.setHash;
@@ -1818,7 +1924,7 @@ export class PlayerSession {
     const removed = RULES.sunkPiecesAreRemoved ? sunk : new Set<string>();
     const fx = s.fx;
     const grid = fx.fog ? buildGrid([], cat) : buildGrid(s.placement, cat, removed);
-    const palette = [...new Set(cat.pieces.map((p) => p.color))];
+    const palette = [...new Set(this.myPieces.map((p) => p.color))]; // Leurre : jamais la couleur d'une pièce « au port » (désavantage public)
     const shots: { exit: Edge; colors: string[]; ghosts?: number }[] = [];
     const paths: { x: number; y: number }[][] = [];
     const hits: string[] = [];

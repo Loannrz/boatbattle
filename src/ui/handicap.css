@@ -1,0 +1,44 @@
+/*
+ * Revanche avec désavantage : étiquette discrète en haut de l'écran, annonce avant le placement,
+ * pièces « au port » dans la liste des pièces d'un adversaire, bouton de l'écran de fin.
+ * Couleurs : variables des thèmes seulement.
+ */
+
+.handicap-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  padding: 3px 12px;
+  background: var(--paper-2, var(--paper-3));
+  border-bottom: 1px solid var(--line);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.handicap-notice strong {
+  color: var(--ink);
+}
+
+.legend-list li.is-docked {
+  border-style: dashed;
+  opacity: 0.65;
+}
+.legend-list li.is-docked span:nth-child(2) {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.btn .handicap-label {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+.btn .handicap-sub {
+  font-size: 0.78rem;
+  font-weight: normal;
+  opacity: 0.85;
+}

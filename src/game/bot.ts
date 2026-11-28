@@ -4,7 +4,7 @@
  * (sans jamais déclarer de pièce).
  */
 
-import { randomPlacement, sameEdge, type Edge, type Side } from '../engine';
+import { sameEdge, type Edge, type Side } from '../engine';
 import type { PlayerSession } from './session';
 
 export function driveBot(bot: PlayerSession, delayMs = 900): () => void {
@@ -17,7 +17,7 @@ export function driveBot(bot: PlayerSession, delayMs = 900): () => void {
       return;
     }
     if (bot.phase === 'setup' && bot.catalog) {
-      bot.setPlacement(randomPlacement(bot.catalog));
+      bot.setPlacement(bot.randomMyPlacement()); // revanche avec désavantage : sans ses pièces retirées
       bot.markReady();
       return;
     }

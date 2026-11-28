@@ -15,6 +15,7 @@
 import { DEFAULT_GRID_SIZE, DEFAULT_SPELL_CONFIG, DEFAULT_MODE, eliminatedAt, gridSizeOf, isListedAt, modeDef, parseMode, type FogLevel, type GameModeId, type Placement, type PieceSet } from '../engine';
 import { isPlayer, isValidPieceSet, isValidShotOutcome, isValidTurn, type PlayerIndex, type PublicTurn, type ShotOutcome } from './protocol';
 import { PlayerSession, type KeyValueStore, type Mode, type PlayerState, type TurnEntry } from './session';
+import { cleanHandicap, handicapError, isHandicapShape, type Handicap } from './handicap';
 
 export const HISTORY_KEY = 'bb.hist';
 export const DRAFT_PREFIX = 'bb.hd.';
@@ -69,6 +70,8 @@ export interface HistGame {
   rank?: PlayerIndex[];
   /** Le placement de départ est inconnu : on a gardé le placement final. */
   approx?: boolean;
+  /** Revanche avec désavantage : joueur pénalisé et pièces retirées (absent = aucun). */
+  hc?: Handicap;
 }
 
 export interface HistoryFile {
@@ -116,6 +119,7 @@ export function isHistGame(g: unknown, size: number = DEFAULT_GRID_SIZE): g is H
   if (g.tl !== undefined && !isInt(g.tl, 0, 3600)) return false;
   if (g.rank !== undefined && !(Array.isArray(g.rank) && g.rank.length === g.names.length && g.rank.every((i) => isPlayer(i) && i < (g.names as unknown[]).length) && new Set(g.rank).size === g.rank.length)) return false;
   if (typeof g.set !== 'string' || !Array.isArray(g.log) || g.log.length > 5000 || !g.log.every((e) => isValidTurn(e, size))) return false;
+  if (g.hc !== undefined && !(isHandicapShape(g.hc) && g.hc.p < g.names.length)) return false;
   if (!isObj(g.views) || !g.views[String(g.me)]) return false;
   for (const [k, v] of Object.entries(g.views)) if (!(isInt(Number(k), 0, 3) && isView(v, size))) return false;
   return true;
@@ -137,6 +141,7 @@ export function loadHistory(store: KeyValueStore): HistoryFile {
       if (key === null || !set) continue;
       if (!sets[key] && !isValidPieceSet(set)) continue;
       if (!isHistGame(g, gridSizeOf(set as PieceSet)) || games.some((x) => x.id === g.id)) continue;
+      if (g.hc !== undefined && handicapError(g.hc, set as PieceSet, g.names.length)) continue; // pièces retirées absentes de son jeu
       sets[key] = set as PieceSet;
       games.push(g);
     }
@@ -345,6 +350,7 @@ export class HistoryRecorder {
       gm: st.gameMode && st.gameMode !== DEFAULT_MODE ? st.gameMode : undefined,
       tl: st.turnLimit ? st.turnLimit : undefined,
       rank: main.ranking,
+      hc: st.handicap ? cleanHandicap(st.handicap) : undefined,
       views,
       approx: approx || undefined,
     };
@@ -431,6 +437,7 @@ export function replaySession(game: HistGame, set: PieceSet, viewer: PlayerIndex
     fx: { fog: false, decoy: false },
     revives: view.rev.filter((r) => r.n < k),
     selfLog: view.self,
+    ...(game.hc ? { handicap: game.hc } : {}),
   };
   return new PlayerSession(state);
 }
@@ -446,5 +453,14 @@ export function finalRanking(game: HistGame): PlayerIndex[] {
 export function modeLabel(game: HistGame): string {
   const where = game.mode === 'bot' ? 'Contre le robot' : game.mode === 'local' ? 'Un seul téléphone' : `${game.names.length} joueurs`;
   const gm = game.gm && game.gm !== DEFAULT_MODE ? modeDef(game.gm).name : null;
-  return gm ? `${where} · ${gm}` : where;
+  const base = gm ? `${where} · ${gm}` : where;
+  return game.hc ? `${base} · ${handicapLabel(game)}` : base;
+}
+
+/** Revanche avec désavantage : « désavantage : Léa, 2 pièces de moins » (« toi » si c'était moi, hors téléphone passé). */
+export function handicapLabel(game: HistGame): string {
+  const hc = game.hc;
+  if (!hc) return '';
+  const who = hc.p === game.me && game.mode !== 'local' ? 'toi' : game.names[hc.p] || `Joueur ${hc.p + 1}`;
+  return `désavantage : ${who}, ${hc.ids.length} pièce${hc.ids.length > 1 ? 's' : ''} de moins`;
 }

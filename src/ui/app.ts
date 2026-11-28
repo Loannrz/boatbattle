@@ -29,6 +29,7 @@ import { renderHistory } from './screens/history';
 import { HistoryRecorder } from '../game/history';
 import { activeSet, gameModeSetting, spellConfig } from './library';
 import { resolveMode } from '../engine/modes';
+import { handicapSentence } from './handicapView';
 import { describeSpell, frontShotText, ghostNote, reflectText, spellName } from './spellText';
 import { emotesEnabled, store, turnLimit } from './storage';
 
@@ -757,7 +758,7 @@ export class App {
   }
 
   /** Revanche (hôte / joueur 0). `lobby` : revenir au salon pour changer les joueurs. */
-  rematch(lobby = false): void {
+  rematch(lobby = false, handicap = false): void {
     const ctx = this.ctx;
     if (ctx.kind !== 'game') return;
     if (ctx.sandbox) {
@@ -770,12 +771,17 @@ export class App {
       return;
     }
     // L'hôte (joueur 0) impose les réglages des sorts.
-    host.startNewGame(undefined, spellConfig(), lobby && ctx.mode === 'online', turnLimit(), resolveMode(gameModeSetting(), ctx.mode));
+    // Avec désavantage : le gagnant joue avec des pièces en moins, tirées par l'hôte (voir game/handicap.ts).
+    if (!host.startNewGame(undefined, spellConfig(), lobby && ctx.mode === 'online', turnLimit(), resolveMode(gameModeSetting(), ctx.mode), handicap) && handicap) {
+      toast('Revanche avec désavantage impossible pour le moment.', 'warn');
+      return;
+    }
     this.ui = defaultUi();
     if (ctx.mode === 'local') {
       ctx.viewer = 0;
       ctx.handoff = 0;
-      ctx.handoffInfo = 'Revanche ! Chacun replace ses pièces.';
+      const hc = handicapSentence(host, false);
+      ctx.handoffInfo = hc ? `Revanche avec désavantage ! ${hc}. Chacun replace ses pièces.` : 'Revanche ! Chacun replace ses pièces.';
     }
     this.render();
   }

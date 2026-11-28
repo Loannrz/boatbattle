@@ -247,9 +247,10 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
       pieces = [...own.state.placement].sort((a, b) => Number(realSunk.has(b.pieceId)) - Number(realSunk.has(a.pieceId))).map((p) => ({ ...p, style: sunkIds.has(p.pieceId) ? ('sunk' as const) : ('normal' as const), cracked: broken.has(p.pieceId) && !sunkIds.has(p.pieceId) }));
     } else {
       // Brouillard : seulement les pièces que j'ai coulées moi-même sur la grille des autres (comme en partie)
-      const sunk = sunkAsPlacements(sMe.visibleSunkClaimsOf(owner), cat);
+      const ownerCat = sMe.catalogFor(owner) ?? cat; // sans ses pièces retirées (revanche avec désavantage)
+      const sunk = sunkAsPlacements(sMe.visibleSunkClaimsOf(owner), ownerCat);
       sunkIds = sunk.ids;
-      pieces = [...sunk.placements.map((p) => ({ ...p, style: 'sunk' as const })), ...shieldAsPlacements(sMe.visibleShieldClaimsOf(owner), cat, sunk.ids).placements];
+      pieces = [...sunk.placements.map((p) => ({ ...p, style: 'sunk' as const })), ...shieldAsPlacements(sMe.visibleShieldClaimsOf(owner), ownerCat, sunk.ids).placements];
     }
     const ownerSession = own ?? sMe;
     const secretEntry = ownerSession.state.log[k - 1];

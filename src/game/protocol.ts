@@ -29,14 +29,16 @@ import { MAX_PLAYERS, type PlayerIndex } from '../engine/turns';
 import { TURN_LIMITS, sanitizeTurnLimit } from './turnClock';
 import { MODES, MODE_PARAMS, parseMode, type GameModeId } from '../engine/modes';
 import { isEmoteId } from './emotes';
+import { cleanHandicap, handicapError, isHandicapShape, type Handicap } from './handicap';
 
 export type { PlayerIndex };
 
 /**
  * 6 : taille de grille réglable (champ `gridSize` du jeu de pièces, positions validées selon la taille).
  * 7 : Renvoi (résultat public `reflected: true` d'un tir, message privé `reflect` du tireur au lanceur).
+ * 8 : revanche avec désavantage (champ `hc` des messages `newgame` et `sync` de l'hôte).
  */
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 /** Tempête : nombre maximum de pièces déplacées (dans l'empreinte : changer la valeur change les règles). */
 export const SHUFFLE_MAX = 3;
@@ -182,6 +184,8 @@ export interface SyncMessage {
   players?: string[] | null;
   /** Hôte : la partie a été lancée (le salon est fermé). */
   launched?: boolean;
+  /** Hôte : désavantage de la partie (revanche avec désavantage), null = aucun ; absent = non précisé (invité, paquet intermédiaire). */
+  hc?: Handicap | null;
 }
 
 export type Message =
@@ -191,7 +195,7 @@ export type Message =
   | { t: 'start'; firstPlayer: PlayerIndex }
   | { t: 'action'; n: number; target: PlayerIndex; action: Action }
   | { t: 'turn'; turn: PublicTurn }
-  | { t: 'newgame'; gameId: string; set: PieceSet | null; cfg?: SpellConfig | null; mode?: GameModeId; limit?: number; lobby?: boolean }
+  | { t: 'newgame'; gameId: string; set: PieceSet | null; cfg?: SpellConfig | null; mode?: GameModeId; limit?: number; lobby?: boolean; hc?: Handicap | null }
   | { t: 'set-accept'; hash: string }
   | { t: 'set-refuse'; hash: string }
   /** Hôte : liste des joueurs du salon (noms) et état du lancement. */
@@ -386,6 +390,18 @@ export function isValidTurn(e: unknown, size: number = DEFAULT_GRID_SIZE): e is 
   return true;
 }
 
+/**
+ * Champ `hc` (désavantage) : absent, null, ou bien formé (joueur valide, ids sans doublon). Si le
+ * message apporte son jeu de pièces, les ids doivent en être et il doit rester au moins une pièce.
+ */
+function isHandicapField(hc: unknown, set: unknown): boolean {
+  if (hc === undefined || hc === null) return true;
+  if (!isHandicapShape(hc)) return false;
+  if (set === null || set === undefined) return true;
+  return handicapError(hc, set as PieceSet, MAX_PLAYERS) === null;
+}
+const handicapField = (hc: unknown): Handicap | null | undefined => (hc === undefined ? undefined : hc === null ? null : cleanHandicap(hc as Handicap));
+
 const isPending = (p: unknown, size: number): p is PendingAction => isObj(p) && isInt(p.n, 0, MAX_TURNS) && isPlayer(p.target) && isValidAction(p.action, size) && p.action.kind !== 'pass';
 
 /**
@@ -417,7 +433,8 @@ export function parseMessage(raw: unknown, size: number = DEFAULT_GRID_SIZE): Me
       if (m.cfg !== undefined && m.cfg !== null && !sanitizeSpellConfig(m.cfg)) return null;
       if (m.limit !== undefined && !TURN_LIMITS.includes(m.limit as number)) return null;
       if (parseMode(m.mode) === null) return null; // mode de jeu inconnu : refus
-      return { t: 'newgame', gameId: m.gameId, set: (m.set as PieceSet) ?? null, cfg: sanitizeSpellConfig(m.cfg), mode: parseMode(m.mode) ?? undefined, limit: sanitizeTurnLimit(m.limit), lobby: m.lobby === true };
+      if (!isHandicapField(m.hc, m.set)) return null; // désavantage mal formé : refus (le joueur et le jeu sont revérifiés par la session)
+      return { t: 'newgame', gameId: m.gameId, set: (m.set as PieceSet) ?? null, cfg: sanitizeSpellConfig(m.cfg), mode: parseMode(m.mode) ?? undefined, limit: sanitizeTurnLimit(m.limit), lobby: m.lobby === true, hc: handicapField(m.hc) };
     case 'set-accept':
     case 'set-refuse':
       return isHash(m.hash) ? { t: m.t, hash: m.hash } : null;
@@ -457,6 +474,7 @@ export function parseMessage(raw: unknown, size: number = DEFAULT_GRID_SIZE): Me
       if (m.launched !== undefined && typeof m.launched !== 'boolean') return null;
       if (m.limit !== undefined && !TURN_LIMITS.includes(m.limit as number)) return null;
       if (parseMode(m.mode) === null) return null; // mode de jeu inconnu : refus
+      if (!isHandicapField(m.hc, m.set)) return null;
       return {
         t: 'sync',
         v: m.v,
@@ -477,6 +495,7 @@ export function parseMessage(raw: unknown, size: number = DEFAULT_GRID_SIZE): Me
         players: Array.isArray(m.players) ? m.players.map(cleanName) : null,
         launched: m.launched === true,
         limit: m.limit === undefined ? undefined : (m.limit as number),
+        hc: handicapField(m.hc),
       };
     }
     default:

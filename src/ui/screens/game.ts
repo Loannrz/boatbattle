@@ -16,7 +16,6 @@ import {
   frontCell,
   pieceDef,
   placementParts,
-  randomPlacement,
   sameEdge,
   setStats,
   validatePlacement,
@@ -49,6 +48,7 @@ import { playerColor, type App, type GameCtx } from '../app';
 import { emoteButton } from '../emotes';
 import { RevealTracker, SHOCK_MS, SINK_MS, claimFxOn, claimKey, revealLabel, sinkLabel } from '../reveal';
 import '../reveal.css';
+import { dockedLegendItems, handicapBar, handicapNotice, handicapRematchButton } from '../handicapView';
 
 // ---------- textes ----------
 
@@ -611,6 +611,7 @@ export function renderReview(app: App, ctx: GameCtx, session: PlayerSession): HT
       h('h2', { class: 'screen-title' }, `Jeu proposé : ${set.name}`, h('span', { class: 'count' }, `${pieces} pièces · ${cells} cases · ${gridSizeLabel(set).toLowerCase()}`)),
       h('p', { class: 'muted small' }, `${session.nameOf(0)} propose de jouer avec ces pièces. Chacun aura les mêmes. ${gridSizeSentence(set)}`),
       modeCard(session),
+      handicapNotice(session),
       h('div', { class: 'paper-card' }, setDetails(set)),
       st.turnLimit ? h('p', { class: 'muted small' }, `Chrono par tour : ${turnLimitLabel(st.turnLimit)}. Si le temps est écoulé, le tour passe au joueur suivant.`) : null,
       refused ? h('p', { class: 'notice' }, 'Tu as refusé ce jeu. En attente d’une autre proposition…') : null,
@@ -636,12 +637,12 @@ export function renderReview(app: App, ctx: GameCtx, session: PlayerSession): HT
 // ---------- placement ----------
 
 export function renderPlacement(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
-  const cat = session.catalog!;
+  const cat = session.myCatalog!; // revanche avec désavantage : sans mes pièces retirées
   const placements = session.state.placement;
   const complete = validatePlacement(placements, cat, { requireAll: true }).length === 0;
   const left = cat.pieces.length - placements.length;
   const editor = createPieceEditor({
-    key: `place-${session.state.me}-${session.mySetHash}`,
+    key: `place-${session.state.me}-${session.mySetHash}${session.handicap ? `-hc${session.handicap.p}.${session.handicap.ids.join(',')}` : ''}`,
     catalog: cat,
     board: { gutter: 'labels', label: 'Ma grille', description: describePieces(placements, cat) },
     placements,
@@ -666,6 +667,7 @@ export function renderPlacement(app: App, ctx: GameCtx, session: PlayerSession):
       { class: 'scroll' },
       h('h2', { class: 'screen-title' }, ctx.mode === 'local' ? `${session.state.myName}, place tes pièces` : 'Place tes pièces', h('span', { class: 'count' }, `${placements.length}/${cat.pieces.length}`)),
       h('p', { class: 'muted small' }, `Jeu « ${cat.set.name} ». ${session.playerCount > 2 ? 'Tes adversaires ne verront' : 'Ton adversaire ne verra'} jamais ce placement.`),
+      handicapNotice(session),
       editor,
       h(
         'div',
@@ -675,7 +677,7 @@ export function renderPlacement(app: App, ctx: GameCtx, session: PlayerSession):
           {
             class: 'btn btn-secondary',
             onclick: () => {
-              session.setPlacement(randomPlacement(cat));
+              session.setPlacement(session.randomMyPlacement());
               app.setUi({ selectedPiece: null });
             },
           },
@@ -733,6 +735,7 @@ export function renderWaiting(app: App, ctx: GameCtx, session: PlayerSession): H
     topBar(app, ctx, session),
     offlineBanner(app, ctx, session),
     modeBar(session),
+    handicapBar(session),
     setStatusBanner(session),
     h(
       'main',
@@ -773,6 +776,7 @@ export function renderPlaying(app: App, ctx: GameCtx, session: PlayerSession): H
     { class: 'screen game' },
     topBar(app, ctx, session),
     modeBar(session),
+    handicapBar(session),
     turnBanner(ctx, session),
     offlineBanner(app, ctx, session),
     h('main', { class: 'scroll', id: 'game-scroll' }, content),
@@ -790,7 +794,7 @@ export function renderPlaying(app: App, ctx: GameCtx, session: PlayerSession): H
 
 /** Vignette d'une grille adverse (vue d'ensemble à 3 ou 4 joueurs). */
 function boardCard(app: App, session: PlayerSession, owner: PlayerIndex, mode: 'shoot' | 'notes'): HTMLElement {
-  const cat = session.catalog!;
+  const cat = session.catalogFor(owner)!; // sans ses pièces retirées (désavantage) : une coulée n'est jamais une absente
   const notes = session.notesFor(owner);
   const sunkClaims = session.visibleSunkClaimsOf(owner);
   const sunk = sunkAsPlacements(sunkClaims, cat, notes.guesses);
@@ -953,7 +957,7 @@ function shootTab(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
 /** Grille adverse agrandie : viser et tirer. */
 function focusedShoot(app: App, ctx: GameCtx, session: PlayerSession, target: PlayerIndex, lastMine: TurnEntry | undefined): (HTMLElement | null)[] {
   const st = session.state;
-  const cat = session.catalog!;
+  const cat = session.catalogFor(target)!; // sans ses pièces retirées (désavantage)
   const multi = session.playerCount > 2;
   const blocked = session.targetBlocked(target);
   const canAct = session.isMyTurn && !st.pending && !blocked;
@@ -1068,8 +1072,9 @@ function notesTab(app: App, session: PlayerSession): HTMLElement {
   }
   const notes = session.notesFor(target);
   const tool = app.ui.tool;
-  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(target), cat, notes.guesses);
-  const shield = shieldAsPlacements(session.visibleShieldClaimsOf(target), cat, sunk.ids, notes.guesses);
+  const ownerCat = session.catalogFor(target)!; // sans ses pièces retirées (désavantage)
+  const sunk = sunkAsPlacements(session.visibleSunkClaimsOf(target), ownerCat, notes.guesses);
+  const shield = shieldAsPlacements(session.visibleShieldClaimsOf(target), ownerCat, sunk.ids, notes.guesses);
   const guesses = notes.guesses.filter((g) => !sunk.ids.has(g.pieceId) && pieceDef(g.pieceId, cat));
   const canAct = session.isMyTurn && !st.pending && !session.targetBlocked(target);
   const setNotes = (n: typeof notes) => session.setNotes(target, n);
@@ -1178,6 +1183,7 @@ function notesTab(app: App, session: PlayerSession): HTMLElement {
           state ? h('span', { class: `tag ${state === 'coulée' || state === 'bouclier brisé' ? 'tag-ok' : 'tag-muted'}` }, state) : null,
         );
       }),
+      ...dockedLegendItems(session, target),
     ),
   );
 
@@ -1345,6 +1351,7 @@ export function renderOver(app: App, ctx: GameCtx, session: PlayerSession): HTML
         h('p', null, subtitle),
       ),
       modeBar(session),
+      handicapBar(session),
       multi || scored
         ? h(
             'ol',
@@ -1366,6 +1373,7 @@ export function renderOver(app: App, ctx: GameCtx, session: PlayerSession): HTML
       h('h3', null, ctx.mode === 'local' ? `Plateau de ${st.myName}` : 'Mon plateau'),
       board.root,
       ctx.sandbox ? null : h('button', { class: 'btn btn-secondary', onclick: () => app.reviewCurrent() }, icon(ICONS.eye), 'Revoir la partie'),
+      handicapRematchButton(app, ctx, session, hostHere),
       ctx.mode === 'online' && hostHere && multi
         ? h('button', { class: 'btn btn-ghost', onclick: () => app.rematch(true) }, icon(ICONS.users), 'Revanche en changeant les joueurs (retour au salon)')
         : null,
