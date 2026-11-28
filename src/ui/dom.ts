@@ -68,6 +68,13 @@ export function icon(paths: string, label?: string): SVGSVGElement {
 
 let toastHost: HTMLElement | null = null;
 
+const TOAST_ICONS: Record<string, string> = {
+  info: '<path d="M12 11v6"/><circle cx="12" cy="7.2" r=".6" fill="currentColor"/>',
+  ok: '<path d="M5 12l5 5L20 7"/>',
+  warn: '<path d="M12 6v7"/><circle cx="12" cy="18" r=".6" fill="currentColor"/>',
+  error: '<path d="M6 6l12 12M18 6L6 18"/>',
+};
+
 export function toast(message: string, kind: 'info' | 'ok' | 'warn' | 'error' = 'info', ms = 3200): void {
   if (!toastHost) {
     toastHost = h('div', { class: 'toasts', 'aria-live': 'polite', role: 'status' });
@@ -75,12 +82,20 @@ export function toast(message: string, kind: 'info' | 'ok' | 'warn' | 'error' = 
   }
   // Au plus 2 notifications à l'écran : la plus ancienne laisse sa place.
   while (toastHost.children.length >= 2) toastHost.firstElementChild?.remove();
-  const el = h('div', { class: `toast toast-${kind}` }, message);
+  const el = h(
+    'div',
+    { class: `toast toast-${kind}` },
+    h('span', { class: 'toast-icon', 'aria-hidden': 'true' }, icon(TOAST_ICONS[kind] ?? TOAST_ICONS.info)),
+    h('span', { class: 'toast-text' }, message),
+    h('span', { class: 'toast-bar', 'aria-hidden': 'true' }),
+  );
+  el.style.setProperty('--toast-ms', `${ms}ms`);
   toastHost.append(el);
   requestAnimationFrame(() => el.classList.add('show'));
   setTimeout(() => {
     el.classList.remove('show');
-    setTimeout(() => el.remove(), 250);
+    el.classList.add('leaving');
+    setTimeout(() => el.remove(), 220);
   }, ms);
 }
 
@@ -94,13 +109,31 @@ export interface ModalButton {
 
 export function modal(title: string, body: Child | Child[], buttons: ModalButton[]): Promise<string | null> {
   return new Promise((resolve) => {
+    const before = document.activeElement as HTMLElement | null;
     const close = (v: string | null) => {
       overlay.classList.remove('show');
       document.removeEventListener('keydown', onKey);
       setTimeout(() => overlay.remove(), 200);
+      // Le focus revient là où il était (accessibilité clavier et lecteurs d'écran).
+      if (before && before.isConnected) before.focus({ preventScroll: true });
       resolve(v);
     };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') return close(null);
+      if (e.key !== 'Tab') return;
+      // Le focus reste dans la fenêtre tant qu'elle est ouverte.
+      const items = Array.from(dialog.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')).filter((n) => !n.hasAttribute('disabled'));
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     const titleId = `m${Math.random().toString(36).slice(2)}`;
     const dialog = h(
       'div',
@@ -118,7 +151,7 @@ export function modal(title: string, body: Child | Child[], buttons: ModalButton
     document.addEventListener('keydown', onKey);
     requestAnimationFrame(() => {
       overlay.classList.add('show');
-      (dialog.querySelector('.btn-primary, .btn-danger, .btn') as HTMLElement | null)?.focus();
+      (dialog.querySelector('.btn-primary, .btn-danger, .btn') as HTMLElement | null)?.focus({ preventScroll: true });
     });
   });
 }

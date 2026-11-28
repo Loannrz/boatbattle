@@ -25,11 +25,17 @@ import { renderHome, rulesContent } from './screens/home';
 import { renderSettings } from './screens/settings';
 import { renderTutorial } from './screens/tutorial';
 import { renderPuzzle } from './screens/puzzle';
+import { renderProfileScreen } from './screens/profile';
+import { checkAchievementsSoon } from './achievementToast';
 import { renderHistory } from './screens/history';
 import { HistoryRecorder } from '../game/history';
 import { activeSet, gameModeSetting, spellConfig } from './library';
 import { resolveMode } from '../engine/modes';
 import { handicapSentence } from './handicapView';
+import { showVersus, type VersusHandle } from './versus';
+import { onlineCards, pairCards, peekPublicProfile, type VersusCard } from '../game/versus';
+import { friendRecords } from '../game/playerStats';
+import { syncCareer } from '../game/career';
 import { describeSpell, frontShotText, ghostNote, reflectText, spellName } from './spellText';
 import { emotesEnabled, store, turnLimit } from './storage';
 
@@ -94,6 +100,8 @@ export class App {
   private wakeLock: WakeLockLike | null = null;
   /** Historique des parties : enregistre chaque partie terminée, une seule fois. */
   private recorder = new HistoryRecorder(store);
+  /** Écran de combat ouvert (purement visuel), et ce qui le met à jour quand un profil arrive. */
+  private versus: { handle: VersusHandle; cards: () => VersusCard[]; off: () => void } | null = null;
 
   constructor(private root: HTMLElement) {
     // Une partie finie et sauvegardée mais pas encore enregistrée (app fermée à la fin) : on la rattrape.
@@ -148,6 +156,7 @@ export class App {
         else if (phase === 'over') el = renderOver(this, ctx, session);
         else el = renderPlaying(this, ctx, session);
         session.setActivity(phase === 'playing' ? this.currentActivity() : null);
+        if (phase === 'over' && !ctx.sandbox) checkAchievementsSoon(); // succès débloqués par la partie (jamais en mode test)
       }
     }
     if (this.ctx.kind === 'game' && this.ctx.sandbox) {
@@ -273,6 +282,7 @@ export class App {
       keyFor('online', 0),
     );
     session.persist();
+    session.setMyProfile(peekPublicProfile(store, name));
     store.setItem(KEY_CURRENT, 'online');
     this.ui = defaultUi();
     if (role === 'host') this.hostHub(session);
@@ -424,6 +434,7 @@ export class App {
     store.setItem(KEY_CURRENT, mode);
     this.ui = defaultUi();
     this.enterPairGame(mode, a, b);
+    this.showPairVersus(mode, a, b); // nouvelle partie seulement (pas à la reprise d'une sauvegarde)
   }
 
   private enterPairGame(mode: 'local' | 'bot', a: PlayerSession, b: PlayerSession): void {
@@ -534,6 +545,14 @@ export class App {
       case 'newgame':
         if (isViewer) toast(s.phase === 'lobby' ? 'Nouvelle partie : retour au salon.' : 'Nouvelle partie : place tes pièces.', 'info');
         this.ui = defaultUi();
+        if (ctx.mode === 'online') {
+          s.setMyProfile(peekPublicProfile(store, s.state.myName)); // mes chiffres ont changé avec la partie précédente
+          if (s.state.launched) this.showOnlineVersus(ctx, s); // revanche sans retour au salon : la partie démarre
+        }
+        break;
+      case 'launched':
+        // Le salon vient de se fermer : l'hôte a lancé la partie.
+        if (ctx.mode === 'online') this.showOnlineVersus(ctx, s);
         break;
       case 'set-proposed':
         if (isViewer && ctx.mode === 'online') toast(`${s.nameOf(0)} propose un jeu de pièces : à toi de l’accepter.`, 'info', 4500);
@@ -548,6 +567,83 @@ export class App {
         if (isViewer || ctx.mode === 'online') toast(e.message, 'error', 6000);
         break;
     }
+  }
+
+  // ---------- écran de combat ----------
+
+  private closeVersus(): void {
+    const v = this.versus;
+    this.versus = null;
+    if (v) {
+      v.off();
+      v.handle.close();
+    }
+  }
+
+  /** Ouvre l'écran de combat. Purement décoratif : en cas d'erreur, pas d'écran et la partie continue. */
+  private openVersus(cards: () => VersusCard[], watch?: PlayerSession): void {
+    this.closeVersus();
+    let off: () => void = () => {};
+    let entry: { handle: VersusHandle; cards: () => VersusCard[]; off: () => void } | null = null;
+    try {
+      const handle = showVersus(cards(), () => {
+        // fermé (toucher, délai ou fermeture par l'appli) : on ne garde plus rien
+        if (entry && this.versus === entry) this.versus = null;
+        off();
+      });
+      // Un profil qui arrive après l'ouverture met la carte à jour (sans rejouer l'animation).
+      // Ce rappel s'exécute dans la boucle de la session : il ne doit jamais lever.
+      if (watch)
+        off = watch.onChange(() => {
+          try {
+            handle.update(cards());
+          } catch {
+            /* carte non mise à jour : tant pis */
+          }
+        });
+      entry = { handle, cards, off: () => off() };
+      this.versus = entry;
+    } catch {
+      off();
+      this.versus = null;
+    }
+  }
+
+  /** Ouvre l'écran après la fin du traitement en cours (un événement de session ne doit pas dépendre de lui) et seulement si on est toujours dans cette partie. */
+  private deferVersus(ctx: GameCtx, open: () => void): void {
+    queueMicrotask(() => {
+      if (this.ctx !== ctx) return;
+      try {
+        open();
+      } catch {
+        /* pas d'écran de combat, la partie continue */
+      }
+    });
+  }
+
+  /** Partie en ligne qui démarre (jamais à la reprise d'une sauvegarde, jamais en cours de partie). */
+  private showOnlineVersus(ctx: GameCtx, session: PlayerSession): void {
+    const skip = () => ctx.sandbox || session.state.log.length > 0 || session.state.ready;
+    if (skip()) return;
+    this.deferVersus(ctx, () => {
+      if (skip()) return;
+      this.openVersus(() => {
+        let friends: ReturnType<typeof friendRecords> = [];
+        try {
+          friends = friendRecords(syncCareer(store));
+        } catch {
+          /* pas de bilan : l'écran s'affiche quand même */
+        }
+        return onlineCards(session, friends);
+      }, session);
+    });
+  }
+
+  /** Partie contre le robot ou à deux sur un téléphone. */
+  private showPairVersus(mode: 'local' | 'bot', a: PlayerSession, b: PlayerSession): void {
+    const ctx = this.ctx;
+    if (ctx.kind !== 'game') return;
+    this.deferVersus(ctx, () => this.openVersus(() => pairCards(mode, peekPublicProfile(store, a.state.myName), [a.state.myName, b.state.myName])));
   }
 
   // ---------- connexion réseau ----------
@@ -573,6 +669,7 @@ export class App {
     this.recorder.watch([session]);
     this.ctx = ctx;
     this.wireSessions(ctx);
+    session.setMyProfile(peekPublicProfile(store, session.state.myName));
     session.resumeClock(); // chrono sauvegardé : le minuteur reprend même sans connexion
     this.render();
   }
@@ -638,6 +735,7 @@ export class App {
   // ---------- navigation en jeu ----------
 
   private disposeCtx(): void {
+    this.closeVersus();
     const c = this.ctx;
     if (c.kind === 'game') {
       c.cleanup.forEach((f) => f());
@@ -666,6 +764,20 @@ export class App {
   openPuzzle(): void {
     this.disposeCtx();
     this.ctx = { kind: 'settings', el: renderPuzzle(() => this.goHome()) };
+    this.render();
+  }
+
+  /** Profil du joueur : écran autonome (même mécanisme que les Réglages). */
+  openProfile(): void {
+    this.disposeCtx();
+    this.ctx = { kind: 'settings', el: renderProfileScreen(this, 'profile') };
+    this.render();
+  }
+
+  /** Page Succès (depuis l'accueil ; le retour ramène à l'accueil). */
+  openAchievements(): void {
+    this.disposeCtx();
+    this.ctx = { kind: 'settings', el: renderProfileScreen(this, 'achievements') };
     this.render();
   }
 
@@ -784,6 +896,7 @@ export class App {
       ctx.handoffInfo = hc ? `Revanche avec désavantage ! ${hc}. Chacun replace ses pièces.` : 'Revanche ! Chacun replace ses pièces.';
     }
     this.render();
+    if (ctx.mode !== 'online' && ctx.sessions[1]) this.showPairVersus(ctx.mode, host, ctx.sessions[1]); // une revanche est une nouvelle partie
   }
 
   // ---------- lien d'invitation (#c=...) ----------
@@ -827,6 +940,7 @@ export class App {
     this.closeHub();
     const session = new PlayerSession(freshState('online', 1, this.myName(), '', null), store, keyFor('online', 0));
     session.persist();
+    session.setMyProfile(peekPublicProfile(store, this.myName()));
     store.setItem(KEY_CURRENT, 'online');
     this.openConnect({ session, role: 'guest', reconnect: false, prefill: code });
   }

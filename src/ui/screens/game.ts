@@ -48,6 +48,9 @@ import { playerColor, type App, type GameCtx } from '../app';
 import { emoteButton } from '../emotes';
 import { RevealTracker, SHOCK_MS, SINK_MS, claimFxOn, claimKey, revealLabel, sinkLabel } from '../reveal';
 import '../reveal.css';
+import '../versus.css';
+import { avatarSvg } from '../avatarSvg';
+import type { PublicProfile } from '../../game/profile';
 import { dockedLegendItems, handicapBar, handicapNotice, handicapRematchButton } from '../handicapView';
 
 // ---------- textes ----------
@@ -78,17 +81,39 @@ function colorChips(colors: string[], ghosts?: number): HTMLElement {
   );
 }
 
-/** Pastille d'un joueur : initiale sur sa couleur (barrée s'il est éliminé). */
+/** Mini-avatars des pastilles : un dessin par profil reçu (objet), refait seulement si le profil change. */
+const miniAvatars = new WeakMap<PublicProfile, string>();
+const MINI_UID = 'MINIUIDX';
+let miniSeq = 0;
+/** Le SVG est mis en cache, mais chaque pastille reçoit ses propres ids (clipPath, dégradés) : jamais deux fois le même id dans la page. */
+const miniAvatar = (p: PublicProfile): string => {
+  let svg = miniAvatars.get(p);
+  if (svg === undefined) {
+    svg = avatarSvg(p.avatar, { label: null, uid: MINI_UID });
+    miniAvatars.set(p, svg);
+  }
+  return svg.split(MINI_UID).join(`m${(miniSeq++).toString(36)}`);
+};
+
+/** Pastille d'un joueur : mini-avatar (profil reçu) ou initiale, sur sa couleur (barrée s'il est éliminé). */
 export function playerChip(session: PlayerSession, i: PlayerIndex, opts: { name?: boolean; small?: boolean } = {}): HTMLElement {
   const name = session.nameOf(i);
   const me = i === session.state.me;
   const dead = !session.isAlive(i);
   const off = !session.isOnline(i);
+  const prof = session.profileOf(i);
   const cls = ['pchip', me ? 'is-me' : '', dead ? 'is-dead' : '', off ? 'is-off' : '', opts.small ? 'small' : ''].filter(Boolean).join(' ');
   return h(
     'span',
-    { class: cls, title: `${name}${me ? ' (toi)' : ''}${dead ? ' · éliminé' : ''}${off ? ' · hors ligne' : ''}` },
-    h('span', { class: 'pchip-dot', style: { background: playerColor(i) } }, (name.trim()[0] ?? '?').toUpperCase()),
+    {
+      class: cls,
+      title: `${name}${me ? ' (toi)' : ''}${dead ? ' · éliminé' : ''}${off ? ' · hors ligne' : ''}`,
+      // Sans le nom écrit à côté, la pastille garde un texte accessible.
+      ...(opts.name === false ? { role: 'img', 'aria-label': `${name}${me ? ' (toi)' : ''}${dead ? ', éliminé' : ''}${off ? ', hors ligne' : ''}` } : {}),
+    },
+    prof
+      ? h('span', { class: 'pchip-dot has-av', style: { background: playerColor(i) }, html: miniAvatar(prof) })
+      : h('span', { class: 'pchip-dot', style: { background: playerColor(i) } }, (name.trim()[0] ?? '?').toUpperCase()),
     opts.name === false ? null : h('span', { class: 'pchip-name' }, me ? 'Toi' : name),
   );
 }

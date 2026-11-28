@@ -19,6 +19,7 @@
 import { RULES } from '../config/rules';
 import { SPELL_IDS, spellsFor } from '../engine/spells';
 import { isReflectableAction, isReflected, isValidAction, isValidResult, isValidSpellAction, SHUFFLE_MAX, type ShotOutcome } from './protocol';
+import { MAX_PUBLIC_JSON, ProfileLimiter, parsePublicProfile, serializePublicProfile, type PublicProfile } from './profile';
 import {
   MAX_PLAYERS,
   alivePlayersAt,
@@ -227,6 +228,8 @@ export type SessionEvent =
   | { type: 'timeout'; entry: TurnEntry }
   | { type: 'started'; firstPlayer: PlayerIndex }
   | { type: 'newgame' }
+  /** Le salon vient d'être fermé : la partie est lancée (hôte : à l'appui sur Lancer ; invité : à l'annonce de l'hôte). */
+  | { type: 'launched' }
   | { type: 'spell-gained'; spell: string }
   | { type: 'set-proposed' }
   | { type: 'set-refused'; by: PlayerIndex }
@@ -349,6 +352,13 @@ export class PlayerSession {
   private remotePause: number | null = null;
   /** Tour pour lequel j'ai annoncé ma propre pause (éphémère). */
   private pauseSentN: number | null = null;
+  /** Profils publics des joueurs (carte de combat), par place. Éphémères, jamais sauvegardés ni mis dans le journal ; absent = inconnu. */
+  private profiles: (PublicProfile | null | undefined)[] = [];
+  /** Hôte : dernier JSON de profil accepté par place (dédoublonnage) et débit par place. */
+  private profileJson: (string | null | undefined)[] = [];
+  private profileLimit = new ProfileLimiter();
+  private myProfile: PublicProfile | null = null;
+  private myProfileJson: string | null = null;
 
   constructor(
     state: PlayerState,
@@ -575,13 +585,79 @@ export class PlayerSession {
       if (up) {
         this.pauseSentN = null; // on reannonce ma pause éventuelle après la reconnexion
         this.sendSyncAll(true);
+        this.sendMyProfile();
         if (this.myActivity) this.send({ t: 'activity', a: this.myActivity }, 'all');
       } else this.activities = {};
       this.changed();
     };
     transport.onPeer = (peer, up) => this.onPeer(peer, up);
-    if (transport.connected) this.sendSyncAll(true);
+    if (transport.connected) {
+      this.sendSyncAll(true);
+      this.sendMyProfile();
+    }
     this.changed();
+  }
+
+  // ---------- profils publics (carte de combat) ----------
+
+  /** Profil public du joueur `i` (le mien compris) ; null = inconnu ou invalide : l'affichage prend un profil par défaut. */
+  profileOf(i: PlayerIndex): PublicProfile | null {
+    return i === this.state.me ? this.myProfile : (this.profiles[i] ?? null);
+  }
+
+  /**
+   * Mon profil public. Envoyé à l'hôte (ou, si je suis l'hôte, à tous) dès qu'il change et à chaque (re)connexion.
+   * Un profil trop long pour le protocole n'est pas envoyé (les autres me voient avec le profil par défaut).
+   */
+  setMyProfile(p: PublicProfile | null): void {
+    const json = p ? serializePublicProfile(p) : null;
+    const ok = json !== null && json.length <= MAX_PUBLIC_JSON;
+    const next = ok ? json : null;
+    if (next === this.myProfileJson) return;
+    this.myProfileJson = next;
+    this.myProfile = ok ? p : null;
+    this.sendMyProfile();
+    this.refresh();
+  }
+
+  private sendMyProfile(to?: PlayerIndex): void {
+    const json = this.myProfileJson;
+    if (!json) return;
+    if (this.state.me === 0) this.send({ t: 'profile', p: json }, to ?? 'all');
+    else this.send({ t: 'profile', p: json }, 0);
+  }
+
+  /** Hôte : renvoie à `to` les profils des autres invités (`withUnknown` : aussi ceux qu'on ne connaît pas, pour effacer d'anciennes valeurs). */
+  private sendProfilesTo(to: PlayerIndex, withUnknown = false): void {
+    for (let j = 1; j < this.state.players.length; j++) {
+      if (j === to) continue;
+      const p = this.profiles[j];
+      if (p) this.send({ t: 'profile', who: j as PlayerIndex, p: serializePublicProfile(p) }, to);
+      else if (withUnknown) this.send({ t: 'profile', who: j as PlayerIndex, p: null }, to);
+    }
+  }
+
+  private onProfile(msg: { who?: PlayerIndex; p: string | null }, from: PlayerIndex): void {
+    const s = this.state;
+    const profile = msg.p ? parsePublicProfile(msg.p) : null;
+    if (s.me === 0) {
+      // Invité → hôte : l'hôte valide, garde, et renvoie aux autres invités avec la place de l'auteur.
+      if (from === 0 || msg.who !== undefined) return;
+      // Identique au dernier reçu de cette place : rien à relayer (et ça ne consomme pas le débit).
+      if (this.profileJson[from] === msg.p) return;
+      if (!this.profileLimit.allow(from)) return; // trop de profils différents d'affilée : ignoré
+      this.profileJson[from] = msg.p;
+      this.profiles[from] = profile;
+      for (let j = 1; j < s.players.length; j++) if (j !== from) this.send({ t: 'profile', who: from, p: profile && msg.p }, j as PlayerIndex);
+      // Les profils des autres lui sont déjà envoyés à sa connexion (onPeer) : pas de renvoi ici.
+    } else {
+      // Seul l'hôte parle ici : pour lui-même (sans `who`) ou pour un autre invité.
+      if (from !== 0) return;
+      const who = msg.who ?? 0;
+      if (who === s.me) return;
+      this.profiles[who] = profile;
+    }
+    this.refresh();
   }
 
   detach(): void {
@@ -607,6 +683,8 @@ export class PlayerSession {
       while (!s.launched && s.players.length <= peer && s.players.length < MAX_PLAYERS) s.players.push(emptySlot());
       this.sendSync(peer, true);
       this.sendRoster();
+      this.sendMyProfile(peer);
+      this.sendProfilesTo(peer, true); // même les inconnus : efface un profil périmé gardé par un téléphone qui revient
     } else {
       delete this.activities[peer];
     }
@@ -636,6 +714,10 @@ export class PlayerSession {
         while (s.players.length <= idx) s.players.push(emptySlot());
         const token = newToken();
         s.players[idx] = { ...emptySlot(), token }; // place neuve : l'ancien occupant éventuel (parti) est oublié
+        delete this.profiles[idx];
+        delete this.profileJson[idx];
+        this.profileLimit.reset(idx);
+        this.send({ t: 'profile', who: idx, p: null }, 'all'); // les autres oublient l'ancien occupant de cette place
         this.persist();
         return { ok: true, index: idx, token };
       }
@@ -1191,6 +1273,7 @@ export class PlayerSession {
     s.launched = true;
     this.sendRoster();
     this.sendSyncAll(false);
+    this.emit({ type: 'launched' });
     this.changed();
     return true;
   }
@@ -1201,6 +1284,11 @@ export class PlayerSession {
     if (s.me !== 0 || s.launched || i === 0 || i >= s.players.length || this.isOnline(i)) return;
     this.transport?.drop?.(i);
     s.players.splice(i, 1);
+    this.profiles.splice(i, 1); // les invités suivants avancent d'une place, leurs profils aussi
+    this.profileJson.splice(i, 1);
+    this.profiles.length = Math.min(this.profiles.length, s.players.length);
+    this.profileJson.length = Math.min(this.profileJson.length, s.players.length);
+    this.profileLimit.clear(); // les places ont bougé
     for (let j = i; j < s.players.length; j++) {
       const from = (j + 1) as PlayerIndex;
       this.transport?.reassign?.(from, j as PlayerIndex);
@@ -1208,6 +1296,7 @@ export class PlayerSession {
     }
     this.peerLen = {};
     this.sendRoster();
+    for (let j = 1; j < s.players.length; j++) this.sendProfilesTo(j as PlayerIndex, true); // chez les invités, les places ont bougé
     this.send({ t: 'presence', online: s.players.map((_, k) => this.isOnline(k as PlayerIndex)) }, 'all');
     this.emit({ type: 'roster' });
     this.changed();
@@ -1493,6 +1582,9 @@ export class PlayerSession {
       case 'assign':
         if (from === 0) this.setIndex(msg.you);
         return;
+      case 'profile':
+        this.onProfile(msg, from);
+        return;
       case 'emote':
         // Affichage seulement : ne touche ni au journal, ni au tour, ni au chrono, et rien n'est sauvegardé.
         if (from < s.players.length && this.emoteRecvLimit.allow(from)) this.emit({ type: 'emote', from, id: msg.id });
@@ -1510,8 +1602,11 @@ export class PlayerSession {
     const next: PlayerSlot[] = names.map((n, i) => (i === s.me ? { ...(s.players[i] ?? emptySlot()), name: s.myName } : { ...(s.players[i] ?? emptySlot()), name: n || s.players[i]?.name || '' }));
     while (next.length <= s.me) next.push(emptySlot(next.length === s.me ? s.myName : ''));
     s.players = next;
-    if (launched && !s.launched) s.launched = true;
+    this.profiles.length = Math.min(this.profiles.length, next.length); // une place qui n'existe plus n'a plus de profil
+    const justLaunched = launched && !s.launched;
+    if (justLaunched) s.launched = true;
     this.emit({ type: 'roster' });
+    if (justLaunched) this.emit({ type: 'launched' });
     this.changed();
   }
 

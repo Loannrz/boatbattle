@@ -226,6 +226,38 @@ Accueil, rubrique **Outils** : **Mode test**. Un bac à sable pour essayer les r
 - **Ce qu'on voit des grilles** : *en ligne*, ta propre grille (placement de départ et changements dus aux sorts, tous les tirs reçus avec leur trajet) ; pour les adversaires, seulement ce que tu savais (tirs publics, résultats, pièces coulées déclarées). Les placements ne sont **pas** échangés en fin de partie. *Un seul téléphone* et *robot* : toutes les grilles sont sur l'appareil, donc montrées en vrai, avec les trajets. Si le suivi a commencé en cours de partie (ancienne sauvegarde), la revue l'indique et montre le placement de fin.
 - **Ajouter plus tard la révélation de fin de partie** : la structure `views` d'une partie (`src/game/history.ts`) accepte déjà la grille de n'importe quel joueur. Il suffirait d'un message `reveal` (placement de départ, changements, trajets), envoyé par chaque téléphone une fois la partie finie, validé dans `protocol.ts`, puis rangé dans `views` avant l'enregistrement.
 
+## Profil, succès et écran de combat
+
+Tout est enregistré **sur ce téléphone** (il n'y a ni compte ni serveur), et rien de ce qui suit ne change les règles du jeu.
+
+- **Avatar** : à composer soi-même (**Profil > Modifier l'avatar**), avec un aperçu en grand en direct. 14 espèces (homme, femme, humain neutre, chien, chat, renard, ours, lapin, panda, pingouin, poulpe, robot, grenouille, extraterrestre) et des réglages par onglet (visage, yeux, bouche, accessoires, fond) qui dépendent de l'espèce. « Au hasard » tire un avatar, « Annuler » revient en arrière. L'avatar est dessiné à partir de tables fixes : un avatar reçu d'un autre téléphone ne peut rien injecter dans le dessin.
+- **Profil** (accueil, **Profil**) :
+  - **Niveau et expérience** : par partie, 10 points pour avoir joué, 30 pour une victoire (10 de plus par adversaire au-delà du premier), 5 pour une défaite, 2 par déclaration juste (5 comptées au plus), le tout divisé par deux contre le robot. Le niveau L demande `60 × (L - 1)^1,5` points (niveau 2 à 60, niveau 10 à 1 620, niveau 20 à 4 970), jusqu'au niveau 99.
+  - **Cri de guerre** (40 caractères), **couleur d'accent**, **titre**, **cadre** d'avatar et **bannière** : les cadres, bannières et titres verrouillés se débloquent avec des succès. Un cosmétique non débloqué est remplacé par celui de départ.
+  - **3 succès en avant**, affichés sur la carte de combat.
+  - **Statistiques** : parties, victoires, défaites, ratio, série en cours et record, précision des déclarations, tirs par pièce coulée, 5 dernières parties.
+  - **Pièce fétiche** (la forme coulée le plus souvent) et **mode préféré**.
+  - **Bilan contre tes amis** : victoires et défaites contre chaque prénom rencontré en ligne, et ton rival (à partir de 2 parties). Le robot, le téléphone passé de main en main, les noms par défaut (« Joueur 2 », « Invité ») et les parties plus anciennes que les 1 000 dernières n'y comptent pas.
+  - **Export / import** : un fichier JSON (`boatbattle-profil.json`) avec le profil, le prénom, les dates de succès et la carrière. L'import remplace le profil, **réunit** la carrière avec celle du téléphone et ne garde, parmi les dates de succès du fichier, que celles que la carrière réunie justifie. Le profil reste **déclaratif** : sans serveur, rien n'empêche de modifier à la main une carrière dans le fichier (c'est un jeu entre amis).
+  - **Carte partageable** : une image (PNG) de ta carte avec ton niveau et tes statistiques, partagée par la feuille de partage du téléphone ou enregistrée dans les téléchargements.
+- **34 succès** (page **Succès**, avec la progression de chacun) : 11 bronze, 14 argent, 7 or et 2 légendaires. Ils portent sur les victoires et séries, les parties jouées, les déclarations justes ou sans faute, les modes de jeu (Brouillard, tous les modes), les parties à 3 et 4 joueurs, les pièces blindées et fantômes, « sauvé de justesse » (gagner avec une seule pièce à flot), le robot, les sorts, les pièces coulées, le niveau, le tutoriel et le puzzle du jour. Chacun débloque un cadre, une bannière ou un titre. Une notification animée apparaît à chaque déblocage, **une seule fois** : le premier calcul sur un téléphone qui a déjà des parties n'annonce rien.
+- **Enregistrement dans le navigateur** : `bb.profile` (avatar, titre, cri, accent, cadre, bannière, succès en avant), `bb.ach` (dates de déblocage et succès déjà annoncés) et `bb.career` (un résumé par partie terminée, créé une seule fois depuis l'historique). La carrière garde les 1 000 dernières parties en détail ; les plus anciennes sont **cumulées** dans un agrégat (expérience, parties, victoires, séries, déclarations, pièces coulées, sorts, modes…), donc ni le niveau ni les statistiques ne reculent. Les parties « un seul téléphone » ne sont pas comptées (il n'y a pas de « moi »). Le prénom reste celui du salon (`bb.name`). Une valeur abîmée ou d'une autre version est ignorée (profil par défaut), jamais une erreur.
+
+### Écran de combat
+
+Au lancement d'une partie, un écran plein écran montre les cartes des joueurs face à face (avatar et cadre, bannière, titre, niveau, succès en avant, victoires, défaites et ratio, cri de guerre). Il se ferme en le touchant (ou Échap, Entrée, Espace), sinon tout seul au bout d'environ 4 secondes ; il est purement visuel et ne retarde ni la partie ni le réseau.
+
+- **En ligne** : chaque joueur le voit quand l'hôte lance la partie, et aussi quand une revanche démarre sans retour au salon. Il n'apparaît ni à la reprise d'une partie sauvegardée, ni en cours de partie, ni en mode test. Sous la carte d'un adversaire, ton bilan contre lui (« 3 – 2 contre Léa ») s'il y a déjà eu des parties. Le nom affiché est celui du salon, pas celui que le profil déclare. Un profil qui arrive après l'ouverture met la carte à jour sans rejouer l'animation.
+- **Contre le robot** : ta carte face à une carte fixe du robot, la même à chaque partie.
+- **Un seul téléphone** : la carte du premier joueur est celle du téléphone ; le second joueur n'a pas de profil (avatar de départ, niveau 1, au prénom saisi). Personne n'est « toi » en particulier.
+
+### Protocole (version 9)
+
+- Message **`{ t: 'profile', who?: PlayerIndex, p: string | null }`** : `p` est le profil public en JSON compact (clés courtes, avatar en indices, 1 500 caractères au plus). Chaque téléphone envoie le sien quand il change, à chaque (re)connexion et à chaque nouvelle partie (ses chiffres ont changé).
+- **Relais par l'hôte** : un invité l'envoie à l'hôte seul (sans `who`) ; l'hôte le valide, le garde et le renvoie aux autres invités avec `who` = la place de l'auteur, puis envoie au nouvel arrivant ceux déjà connus. L'hôte envoie le sien à tous (sans `who`). Seul l'hôte peut parler pour un autre joueur : un `who` venant d'un invité est ignoré.
+- **Validation** : `parsePublicProfile` (`src/game/profile.ts`) est stricte : version, types, longueurs, identifiants de cadre, bannière, titre et succès connus, couleur de la liste, bornes (niveau 1 à 99, scores 0 à 100 000), aucune clé en trop, aucun caractère de contrôle, bidirectionnel ou sans chasse. Elle sert deux fois, à la lecture du message (`src/game/protocol.ts`) et à la réception (`src/game/session.ts`). Un profil absent, trop long ou invalide n'est jamais une erreur : la carte prend le **profil par défaut** (avatar de départ, niveau 1, au nom du salon).
+- Le profil public ne contient que ce qu'on voit sur la carte : ni historique, ni date, ni prénom des amis. Les profils ne sont pas dans l'empreinte du jeu.
+
 ## Où modifier les règles et les données
 
 | Quoi | Fichier |
@@ -263,6 +295,9 @@ Accueil, rubrique **Outils** : **Mode test**. Un bac à sable pour essayer les r
 | Thèmes : vignettes et section des Réglages | `src/ui/themeView.ts` ; choix enregistré dans `src/ui/storage.ts` ; script anti-flash dans `index.html` |
 | Revanche avec désavantage : série, tirage, validation, textes | `src/game/handicap.ts` (état, messages et règles dans `src/game/session.ts` et `src/game/protocol.ts` ; tests : `src/game/handicap.test.ts`) |
 | Revanche avec désavantage : annonce, étiquette, pièces « au port », bouton de fin | `src/ui/handicapView.ts`, `src/ui/handicap.css` |
+| Profil : avatar, XP et niveau, statistiques et bilan par ami, carrière (résumés et agrégat), succès, profil public, export et import | `src/game/avatar.ts`, `src/game/xp.ts`, `src/game/playerStats.ts`, `src/game/career.ts`, `src/game/achievements.ts`, `src/game/cosmetics.ts`, `src/game/profile.ts`, `src/game/profileView.ts` (tests : `src/game/profile.test.ts`) |
+| Profil : écrans, éditeur d'avatar, dessins (avatar, cadres, bannières, badges, carte), notification de succès | `src/ui/screens/profile.ts`, `src/ui/screens/achievements.ts`, `src/ui/avatarEditor.ts`, `src/ui/avatarSvg.ts`, `src/ui/cosmeticsSvg.ts`, `src/ui/badgeSvg.ts`, `src/ui/cardSvg.ts`, `src/ui/achievementToast.ts`, `src/ui/profile.css` |
+| Écran de combat : cartes, bilan face à face, profil par défaut et du robot ; échange des profils dans le salon | `src/game/versus.ts` (tests : `versus.test.ts`), `src/ui/versus.ts`, `src/ui/versus.css` ; message `profile` dans `src/game/protocol.ts` et `src/game/session.ts` |
 
 Après une modification, lancez `npm test`. Les tests décrivent les règles actuelles : adaptez-les si vous changez une règle. Changer une règle ou la palette change l'**empreinte de version** : tous les téléphones doivent avoir la même version de l'app.
 

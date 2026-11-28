@@ -6,7 +6,9 @@ import { loadHistory } from '../../game/history';
 import { store } from '../storage';
 import { claimRuleText } from './game';
 import { tutorialBanner, tutorialEntry } from './tutorial';
+import { profileHomeBlock } from './profileHome';
 import type { App } from '../app';
+import '../polish.css';
 
 export function rulesContent(): HTMLElement {
   return h(
@@ -52,12 +54,14 @@ export function renderHome(app: App): HTMLElement {
     h(
       'header',
       { class: 'hero' },
+      heroScene(),
       h('div', { class: 'logo', 'aria-hidden': 'true', html: logoSvg() }),
       h('h1', { class: 'brand' }, 'Boatbattle'),
       h('p', { class: 'tagline' }, 'Bataille navale aux lasers et miroirs'),
     ),
     h('label', { class: 'field' }, h('span', null, 'Ton prénom'), nameInput),
     tutorialBanner(app),
+    ...profileHomeBlock(app),
     resume ? big('Reprendre la partie', resume, ICONS.play, () => app.resume(), 'primary') : null,
     h('h2', { class: 'section-title' }, 'Plusieurs téléphones (2 à 4 joueurs)'),
     big('Créer une partie', `Jusqu’à 4 joueurs · jeu « ${set.name} » (${stats.pieces} pièces, grille ${gridSizeOf(set)}×${gridSizeOf(set)})`, ICONS.link, () => app.startOnline('host'), resume ? 'secondary' : 'primary'),
@@ -76,6 +80,18 @@ export function renderHome(app: App): HTMLElement {
     h('button', { class: 'btn btn-ghost', onclick: () => app.startSandbox() }, icon(ICONS.wand), 'Mode test · essayer les règles et les sorts'),
     h('button', { class: 'btn btn-ghost', onclick: () => modal('Règles du jeu', rulesContent(), [{ label: 'Compris', value: 'ok', kind: 'primary' }]) }, icon(ICONS.book), 'Règles du jeu'),
     h('p', { class: 'footnote' }, 'Aucun compte, aucun serveur : les téléphones se parlent directement (chaque invité est relié à l’hôte, qui relaie). Le placement de tes pièces ne quitte jamais ton téléphone.'),
+  );
+}
+
+/** Fond animé discret de l'accueil : deux rangées de vagues qui dérivent et un rayon laser qui balaie (CSS, transform seulement). */
+function heroScene(): HTMLElement {
+  const wave = '<svg viewBox="0 0 480 18" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 9Q30 0 60 9T120 9T180 9T240 9T300 9T360 9T420 9T480 9V18H0Z" fill="currentColor"/></svg>';
+  return h(
+    'div',
+    { class: 'hero-scene', 'aria-hidden': 'true' },
+    h('div', { class: 'hero-waves w1', html: wave }),
+    h('div', { class: 'hero-waves w2', html: wave }),
+    h('span', { class: 'hero-beam' }),
   );
 }
 

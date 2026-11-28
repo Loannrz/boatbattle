@@ -29,6 +29,7 @@ import { MAX_PLAYERS, type PlayerIndex } from '../engine/turns';
 import { TURN_LIMITS, sanitizeTurnLimit } from './turnClock';
 import { MODES, MODE_PARAMS, parseMode, type GameModeId } from '../engine/modes';
 import { isEmoteId } from './emotes';
+import { MAX_PUBLIC_JSON, parsePublicProfile } from './profile';
 import { cleanHandicap, handicapError, isHandicapShape, type Handicap } from './handicap';
 
 export type { PlayerIndex };
@@ -37,8 +38,9 @@ export type { PlayerIndex };
  * 6 : taille de grille réglable (champ `gridSize` du jeu de pièces, positions validées selon la taille).
  * 7 : Renvoi (résultat public `reflected: true` d'un tir, message privé `reflect` du tireur au lanceur).
  * 8 : revanche avec désavantage (champ `hc` des messages `newgame` et `sync` de l'hôte).
+ * 9 : profils publics échangés dans le salon (message `profile`, pour l'écran de combat au lancement).
  */
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 
 /** Tempête : nombre maximum de pièces déplacées (dans l'empreinte : changer la valeur change les règles). */
 export const SHUFFLE_MAX = 3;
@@ -208,6 +210,12 @@ export type Message =
   | { t: 'emote'; id: number }
   /** Hôte, dans le salon : nouvelle place d'un invité. */
   | { t: 'assign'; you: PlayerIndex }
+  /**
+   * Profil public (carte de combat), jamais dans le journal. Un invité l'envoie à l'hôte ; l'hôte le valide et
+   * le renvoie aux autres avec `who` (la place de son auteur) ; l'hôte envoie aussi le sien (sans `who`).
+   * `p` : profil sérialisé (serializePublicProfile, 1500 caractères au plus) ; null = absent ou invalide (profil par défaut chez le destinataire).
+   */
+  | { t: 'profile'; who?: PlayerIndex; p: string | null }
   /**
    * Renvoi : résultat privé du tir renvoyé du tour `n`, calculé par le tireur sur SA grille et envoyé au
    * seul lanceur du Renvoi (la cible du tour). Un résultat par laser, dans l'ordre des bords tirés.
@@ -454,6 +462,13 @@ export function parseMessage(raw: unknown, size: number = DEFAULT_GRID_SIZE): Me
       return isEmoteId(m.id) ? { t: 'emote', id: m.id } : null;
     case 'assign':
       return isPlayer(m.you) ? { t: 'assign', you: m.you } : null;
+    case 'profile': {
+      // Un profil absent, trop long ou invalide n'est jamais une erreur : le message passe avec `profile: null` (profil par défaut).
+      if (m.who !== undefined && !isPlayer(m.who)) return null;
+      if (m.p !== null && typeof m.p !== 'string') return null;
+      const ok = typeof m.p === 'string' && m.p.length <= MAX_PUBLIC_JSON && parsePublicProfile(m.p) !== null;
+      return { t: 'profile', who: m.who as PlayerIndex | undefined, p: ok ? (m.p as string) : null };
+    }
     case 'reflect':
       // Forme seulement (bords, couleurs, distances dans la grille) : le nombre de lasers et le tour sont vérifiés par la session.
       if (!isInt(m.n, 0, MAX_TURNS) || !Array.isArray(m.shots) || m.shots.length < 1 || m.shots.length > 5 || !m.shots.every((x) => isValidShotOutcome(x, size))) return null;

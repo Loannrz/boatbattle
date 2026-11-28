@@ -1,0 +1,782 @@
+/* =====================================================================
+   Finitions : transitions d'écran, micro-interactions, accueil animé,
+   notifications et fenêtres, interrupteurs, listes.
+
+   Chargé APRÈS styles.css (import dans screens/home.ts) : il complète et affine.
+   Règles : transform et opacity seulement pour les mouvements, pas de flou coûteux,
+   aucune nouvelle variable de thème (on réutilise celles de themes.css),
+   tout mouvement non essentiel est coupé par prefers-reduced-motion (bas de fichier).
+   Les écrans de jeu (.screen.game) ne reçoivent PAS d'animation d'entrée : ils sont
+   reconstruits à chaque changement d'état et clignoteraient.
+   ===================================================================== */
+
+:root {
+  --ease-out: cubic-bezier(0.22, 0.9, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+}
+
+/* ---------- Transitions d'écran ---------- */
+.screen:is(.settings, .history, .connect, .tuto, .profile, .achievements, .avatar-editor, .puzzle) {
+  animation: screen-in 260ms var(--ease-out) backwards;
+}
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+/* Accueil : le fond reste, les blocs montent l'un après l'autre. */
+.home > * {
+  animation: rise-in 420ms var(--ease-out) backwards;
+}
+.home > :nth-child(1) { animation-delay: 0ms; }
+.home > :nth-child(2) { animation-delay: 40ms; }
+.home > :nth-child(3) { animation-delay: 80ms; }
+.home > :nth-child(4) { animation-delay: 120ms; }
+.home > :nth-child(5) { animation-delay: 160ms; }
+.home > :nth-child(6) { animation-delay: 200ms; }
+.home > :nth-child(7) { animation-delay: 240ms; }
+.home > :nth-child(8) { animation-delay: 280ms; }
+.home > :nth-child(n + 9) { animation-delay: 320ms; }
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+/* ---------- Accueil : scène (vagues, rayon laser) ---------- */
+.hero {
+  position: relative;
+  isolation: isolate;
+  padding: 10px 0 38px;
+}
+.hero-scene {
+  position: absolute;
+  inset: 0 -16px;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 22%, #000 78%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 22%, #000 78%, transparent 100%);
+}
+.hero-waves {
+  position: absolute;
+  left: 0;
+  width: 200%;
+  height: 18px;
+  color: var(--accent);
+  will-change: transform;
+}
+.hero-waves svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.hero-waves.w1 {
+  bottom: 16px;
+  opacity: 0.2;
+  animation: wave-drift 18s linear infinite;
+}
+.hero-waves.w2 {
+  bottom: 4px;
+  opacity: 0.32;
+  animation: wave-drift 26s linear infinite reverse;
+}
+@keyframes wave-drift {
+  to {
+    transform: translateX(-50%);
+  }
+}
+/* Le rayon balaie la largeur, puis se repose. Un seul élément, transform + opacity. */
+.hero-beam {
+  position: absolute;
+  left: 0;
+  top: 52px;
+  width: 42%;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--thread) 70%, var(--thread));
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: beam-sweep 8s var(--ease) 1.2s infinite;
+}
+@keyframes beam-sweep {
+  0% {
+    opacity: 0;
+    transform: translateX(-110%);
+  }
+  8% {
+    opacity: 0.85;
+  }
+  46% {
+    opacity: 0.85;
+  }
+  56%,
+  100% {
+    opacity: 0;
+    transform: translateX(260%);
+  }
+}
+.logo {
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.18));
+  animation: logo-pop 600ms var(--ease-spring) 80ms backwards;
+}
+@keyframes logo-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.82) rotate(-4deg);
+  }
+}
+.brand {
+  letter-spacing: 0.015em;
+}
+.tagline {
+  margin-top: 2px;
+}
+/* Titres de section : un filet qui prolonge l'étiquette. */
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.section-title::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+/* ---------- Boutons et cartes cliquables ---------- */
+.btn,
+.menu-btn,
+.icon-btn,
+.seg,
+.tab,
+.set-choose,
+.mode-row,
+.hist-card,
+.board-card,
+.pick-btn {
+  transition:
+    transform 140ms var(--ease-out),
+    box-shadow 180ms var(--ease-out),
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    opacity 160ms;
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btn-primary:active:not(:disabled) {
+  filter: brightness(0.94);
+}
+.btn-secondary:active:not(:disabled),
+.btn-ghost:active:not(:disabled) {
+  background: var(--paper-3);
+}
+.btn-ghost:active:not(:disabled) {
+  background: var(--accent-soft);
+}
+.icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.icon-btn:active {
+  transform: scale(0.92);
+}
+
+.menu-btn {
+  position: relative;
+  overflow: hidden;
+}
+.menu-btn:active {
+  transform: scale(0.985);
+  box-shadow: none;
+}
+.menu-btn > .icon {
+  box-sizing: content-box;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.menu-btn.btn-primary > .icon {
+  background: color-mix(in srgb, var(--on-accent) 16%, transparent);
+  color: var(--on-accent);
+}
+.menu-btn > .menu-text {
+  flex: 1;
+  min-width: 0;
+}
+.menu-btn > .menu-text strong {
+  font-size: 1.02rem;
+}
+/* Chevron d'invite à droite. */
+.menu-btn::after {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border: solid currentColor;
+  border-width: 2px 2px 0 0;
+  border-radius: 1px;
+  opacity: 0.45;
+  transform: rotate(45deg);
+  transition: transform 180ms var(--ease-out), opacity 180ms;
+}
+.menu-btn:active::after {
+  transform: translateX(3px) rotate(45deg);
+  opacity: 0.8;
+}
+/* Action principale : un léger éclat qui passe, une seule fois à l'arrivée. */
+.menu-btn.btn-primary::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  transform: translateX(-120%);
+  animation: sheen 1100ms var(--ease-out) 700ms 1 both;
+  pointer-events: none;
+}
+@keyframes sheen {
+  to {
+    transform: translateX(320%);
+  }
+}
+
+.card,
+.paper-card,
+.set-card,
+.spell-card,
+.hist-card {
+  transition: box-shadow 180ms var(--ease-out), border-color 160ms, transform 140ms var(--ease-out), background-color 160ms;
+}
+
+@media (hover: hover) {
+  .btn:hover:not(:disabled) {
+    box-shadow: var(--shadow-md);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--accent-soft);
+  }
+  .menu-btn:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-md);
+    border-color: var(--line-strong);
+  }
+  .menu-btn:hover::after {
+    transform: translateX(2px) rotate(45deg);
+    opacity: 0.8;
+  }
+  .icon-btn:hover {
+    background: var(--paper-3);
+  }
+  .seg:hover:not(.active),
+  .tab:hover:not(.active) {
+    color: var(--ink);
+  }
+  .set-card:hover,
+  .hist-card:hover,
+  .spell-card:hover {
+    box-shadow: var(--shadow-md);
+  }
+  .mode-row:hover,
+  .set-list.compact .set-choose:hover,
+  .board-card:hover {
+    border-color: var(--line-strong);
+    background: var(--paper-2);
+  }
+}
+.hist-card:active,
+.set-card:active,
+.mode-row:active,
+.set-list.compact .set-choose:active {
+  transform: scale(0.99);
+}
+
+/* Focus : anneau net, jamais retiré (la couleur et l'épaisseur viennent du thème). */
+.btn:focus-visible,
+.menu-btn:focus-visible,
+.icon-btn:focus-visible,
+.seg:focus-visible,
+.tab:focus-visible,
+.set-choose:focus-visible,
+.mode-row:focus-visible,
+.hist-card:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: 2px;
+}
+.tab:focus-visible {
+  outline-offset: -4px;
+}
+
+/* ---------- Champs ---------- */
+.input {
+  transition: border-color 160ms var(--ease-out), box-shadow 200ms var(--ease-out), background-color 160ms;
+}
+.input:hover {
+  border-color: var(--graphite);
+}
+.field > span {
+  transition: color 160ms;
+}
+.field:focus-within > span {
+  color: var(--accent);
+}
+
+/* ---------- Onglets et segments ---------- */
+.seg {
+  position: relative;
+}
+.seg.active {
+  animation: seg-pop 220ms var(--ease-spring);
+}
+@keyframes seg-pop {
+  from {
+    transform: scale(0.94);
+  }
+}
+.tab.active::before {
+  animation: tab-line 240ms var(--ease-out);
+  transform-origin: center;
+}
+@keyframes tab-line {
+  from {
+    transform: scaleX(0);
+  }
+}
+.tab .icon {
+  transition: transform 200ms var(--ease-spring);
+}
+.tab.active .icon {
+  transform: translateY(-1px) scale(1.1);
+}
+.tab:active .icon {
+  transform: scale(0.9);
+}
+
+/* ---------- Interrupteurs (cases à cocher des Réglages) ---------- */
+.check-row {
+  align-items: center;
+  min-height: 48px;
+  cursor: pointer;
+}
+.check-row input[type='checkbox'] {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 28px;
+  margin: 0;
+  border-radius: 14px;
+  border: 2px solid var(--muted);
+  background: var(--paper-3);
+  cursor: pointer;
+  transition: background-color 180ms var(--ease-out), border-color 180ms var(--ease-out);
+}
+.check-row input[type='checkbox']::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 220ms var(--ease-spring), background-color 180ms var(--ease-out), width 140ms var(--ease-out);
+}
+.check-row input[type='checkbox']:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.check-row input[type='checkbox']:checked::before {
+  background: var(--on-accent);
+  transform: translateX(20px);
+}
+.check-row input[type='checkbox']:active::before {
+  width: 22px;
+}
+.check-row input[type='checkbox']:checked:active::before {
+  transform: translateX(16px);
+}
+.check-row input[type='checkbox']:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.check-row input[type='checkbox']:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: 3px;
+}
+.check-row > span,
+.check-row > div,
+.check-row > label {
+  flex: 1;
+  min-width: 0;
+}
+/* L'interrupteur passe à droite du texte, comme sur un téléphone. */
+.check-row input[type='checkbox'] {
+  order: 2;
+  margin-top: 0;
+}
+
+/* Choix radio des jeux de pièces : la pastille se remplit en douceur. */
+.radio {
+  transition: border-color 160ms, transform 160ms var(--ease-spring);
+}
+.set-choose[aria-checked='true'] .radio {
+  border-color: var(--accent);
+}
+.set-choose[aria-checked='true'] .radio::after {
+  animation: radio-in 240ms var(--ease-spring);
+}
+@keyframes radio-in {
+  from {
+    transform: scale(0);
+  }
+}
+.set-card.active {
+  background: linear-gradient(180deg, var(--accent-soft), transparent 70%), var(--paper);
+}
+
+/* ---------- Listes : apparition en cascade ---------- */
+.set-list > *,
+.hist-list > *,
+.spell-list > *,
+.mode-list > *,
+.lobby-list > * {
+  animation: rise-in 320ms var(--ease-out) backwards;
+}
+.set-list > :nth-child(2),
+.hist-list > :nth-child(2),
+.spell-list > :nth-child(2),
+.mode-list > :nth-child(2) { animation-delay: 30ms; }
+.set-list > :nth-child(3),
+.hist-list > :nth-child(3),
+.spell-list > :nth-child(3),
+.mode-list > :nth-child(3) { animation-delay: 60ms; }
+.set-list > :nth-child(4),
+.hist-list > :nth-child(4),
+.spell-list > :nth-child(4),
+.mode-list > :nth-child(4) { animation-delay: 90ms; }
+.set-list > :nth-child(n + 5),
+.hist-list > :nth-child(n + 5),
+.spell-list > :nth-child(n + 5),
+.mode-list > :nth-child(n + 5) { animation-delay: 120ms; }
+
+/* ---------- En-têtes d'écran ---------- */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  min-height: 52px;
+}
+.topbar h1 {
+  letter-spacing: 0.005em;
+}
+.screen-title {
+  align-items: center;
+}
+.screen-title .count {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--paper-3);
+  color: var(--graphite);
+  font-size: 0.8rem;
+}
+
+/* États vides : une carte calme, centrée, qui invite. */
+.muted.center {
+  padding: 28px 18px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  line-height: 1.5;
+}
+
+/* Bandeaux et notes : arrivée douce. */
+.banner,
+.notice,
+.tuto-note,
+.tuto-offer {
+  animation: rise-in 360ms var(--ease-out) backwards;
+}
+.tuto-offer {
+  border-radius: var(--radius);
+}
+
+/* ---------- Notifications ---------- */
+.toasts {
+  gap: 8px;
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  padding: 11px 14px 11px 12px;
+  border-radius: 14px;
+  border-left-width: 0;
+  box-shadow: var(--shadow-lg);
+  opacity: 0;
+  transform: translateY(14px) scale(0.96);
+  transition: opacity 200ms var(--ease-out), transform 300ms var(--ease-spring);
+}
+.toast.show {
+  opacity: 1;
+  transform: none;
+}
+.toast.leaving {
+  opacity: 0;
+  transform: translateY(8px) scale(0.97);
+  transition-duration: 160ms, 160ms;
+  transition-timing-function: var(--ease), var(--ease);
+}
+.toast-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--toast-ink);
+  color: var(--toast-bg);
+}
+.toast-icon .icon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 3;
+}
+.toast-ok .toast-icon {
+  background: #7fbf8d;
+}
+.toast-warn .toast-icon {
+  background: #e2b35a;
+}
+.toast-error .toast-icon {
+  background: #e07a70;
+}
+.toast-ok .toast-icon,
+.toast-warn .toast-icon,
+.toast-error .toast-icon {
+  color: #1b1712;
+}
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Compte à rebours discret : une barre qui se vide (transform seulement). */
+.toast-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--toast-ink);
+  opacity: 0.35;
+  transform-origin: left;
+  animation: toast-bar var(--toast-ms, 3200ms) linear forwards;
+}
+.toast-ok .toast-bar { background: #7fbf8d; opacity: 0.9; }
+.toast-warn .toast-bar { background: #e2b35a; opacity: 0.9; }
+.toast-error .toast-bar { background: #e07a70; opacity: 0.9; }
+@keyframes toast-bar {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* ---------- Fenêtres ---------- */
+.overlay {
+  transition: opacity 200ms var(--ease-out);
+}
+.modal {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  transform: translateY(28px) scale(0.97);
+  opacity: 0;
+  transition: transform 320ms var(--ease-spring), opacity 200ms var(--ease-out);
+}
+.overlay.show .modal {
+  transform: none;
+  opacity: 1;
+}
+/* Fermeture plus rapide que l'ouverture. */
+.overlay:not(.show) {
+  transition-duration: 150ms;
+}
+.overlay:not(.show) .modal {
+  transform: translateY(14px) scale(0.98);
+  transition: transform 150ms var(--ease), opacity 150ms;
+}
+.modal h2 {
+  letter-spacing: 0.005em;
+}
+.modal-actions .btn {
+  min-height: 48px;
+}
+/* Les boutons restent visibles quand le texte de la fenêtre défile. */
+.modal-actions {
+  position: sticky;
+  bottom: -18px;
+  margin: 16px -18px -18px;
+  padding: 12px 18px 18px;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+}
+@media (min-height: 700px) and (min-width: 600px) {
+  .overlay {
+    align-items: center;
+  }
+}
+
+/* ---------- Écran de jeu (classes existantes, CSS seulement) ---------- */
+/* Bords de tir : retour au toucher et au survol. */
+.edge-btn {
+  transition: fill 140ms var(--ease-out), stroke 140ms;
+}
+@media (hover: hover) {
+  .edge-btn:hover {
+    fill: var(--accent-soft);
+    stroke: var(--accent);
+  }
+  .edge-selected:hover {
+    fill: var(--accent);
+  }
+}
+.edge-btn:active {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+}
+.edge-btn:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+}
+/* Tracé du laser plus lumineux selon le thème (Néon a déjà son éclat dans --laser-filter).
+   Pas d'animation d'entrée ici : le plateau est reconstruit à chaque changement d'état. */
+:root[data-theme='nuit'] .laser:not(.dim),
+:root[data-theme='nuit'] .laser-dot:not(.dim) {
+  filter: drop-shadow(0 0 0.8px var(--thread));
+}
+:root[data-theme='ardoise'] .laser:not(.dim),
+:root[data-theme='ardoise'] .laser-dot:not(.dim) {
+  filter: drop-shadow(0 0 0.6px var(--thread));
+}
+:root[data-theme='ocean'] .laser:not(.dim),
+:root[data-theme='ocean'] .laser-dot:not(.dim) {
+  filter: drop-shadow(0 0 0.9px var(--thread));
+}
+/* Tuiles et pièces du plateau : léger relief au toucher. */
+.tray-item {
+  transition: transform 140ms var(--ease-out), box-shadow 160ms, border-color 160ms;
+}
+.tray-item:active {
+  transform: scale(0.97);
+}
+.chip {
+  transition: background-color 160ms, border-color 160ms, transform 140ms var(--ease-out);
+}
+.btn-fire {
+  transition: transform 140ms var(--ease-out), box-shadow 200ms, background-color 160ms;
+}
+
+/* ---------- Thèmes : accents propres à chaque ambiance ---------- */
+:root[data-theme='neon'] .btn-primary,
+:root[data-theme='neon'] .menu-btn.btn-primary {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 4px 22px -6px var(--accent);
+}
+:root[data-theme='neon'] .brand {
+  text-shadow: 0 0 18px var(--accent-soft);
+}
+:root[data-theme='neon'] .hero-beam {
+  box-shadow: 0 0 10px 1px var(--thread);
+}
+:root[data-theme='neon'] .toast {
+  box-shadow: var(--shadow-lg), 0 0 0 1px var(--line-strong);
+}
+:root[data-theme='ocean'] .hero-waves.w1 {
+  opacity: 0.3;
+}
+:root[data-theme='ocean'] .hero-waves.w2 {
+  opacity: 0.45;
+}
+:root[data-theme='ardoise'] .menu-btn,
+:root[data-theme='ardoise'] .card,
+:root[data-theme='ardoise'] .set-card {
+  border-style: solid;
+}
+:root[data-theme='papier'] .menu-btn:not(.btn-primary) {
+  border-color: var(--line-strong);
+}
+:root[data-theme='contraste'] .logo {
+  filter: none;
+}
+:root[data-theme='contraste'] .hero-waves,
+:root[data-theme='contraste'] .hero-beam {
+  display: none;
+}
+:root[data-theme='contraste'] .menu-btn,
+:root[data-theme='contraste'] .btn,
+:root[data-theme='contraste'] .card,
+:root[data-theme='contraste'] .set-card,
+:root[data-theme='contraste'] .hist-card {
+  border-width: 2px;
+}
+:root[data-theme='contraste'] .menu-btn > .icon {
+  background: transparent;
+  border: 2px solid currentColor;
+}
+:root[data-theme='contraste'] .menu-btn.btn-primary > .icon {
+  background: transparent;
+}
+:root[data-theme='contraste'] .check-row input[type='checkbox'] {
+  border-width: 3px;
+}
+
+/* ---------- Mouvement réduit : plus aucun mouvement non essentiel ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .home > *,
+  .screen,
+  .set-list > *,
+  .hist-list > *,
+  .spell-list > *,
+  .mode-list > *,
+  .lobby-list > *,
+  .logo,
+  .banner,
+  .notice,
+  .tuto-note,
+  .tuto-offer,
+  .seg.active,
+  .tab.active::before,
+  .set-choose[aria-checked='true'] .radio::after,
+  .menu-btn.btn-primary::before {
+    animation: none !important;
+  }
+  .hero-waves,
+  .hero-beam {
+    animation: none !important;
+  }
+  .hero-beam {
+    display: none;
+  }
+  .toast-bar {
+    display: none;
+  }
+  .toast,
+  .modal {
+    transform: none !important;
+  }
+  .btn:active:not(:disabled),
+  .menu-btn:active,
+  .icon-btn:active,
+  .tray-item:active {
+    transform: none;
+  }
+}
