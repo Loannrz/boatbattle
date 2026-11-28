@@ -1,36 +1,55 @@
 /**
- * Connexion pair à pair WebRTC avec signalisation manuelle (échange de codes).
+ * Connexion pair à pair WebRTC. Les messages de connexion (offre, réponse, candidats ICE) sont portés par
+ * le point de rencontre (voir net/online.ts et net/signal.ts) ; ce fichier ne connaît que le navigateur.
  *
- *  Téléphone A (crée)            Téléphone B (rejoint)
- *  createOffer() -> code A  ---> acceptOffer(code A) -> code B
- *  acceptAnswer(code B) <-------------------------------'
- *  ... canal de données ouvert des deux côtés.
+ *  Invité                              Hôte
+ *  createOffer() ──── offre ────────►  acceptOffer(offre)
+ *  acceptAnswer(réponse) ◄── réponse ──┘
+ *  onCandidate ◄──── candidats ──────► addCandidates()      (« trickle ICE » : au fil de l'eau)
+ *  … canal de données ouvert des deux côtés.
  *
- * Pas de "trickle ICE" : on attend la fin de la collecte des adresses pour que tout
- * tienne dans un seul code. Le canal de données est "négocié" (id 0), pas besoin
- * d'échange supplémentaire. Un message de vie (ping) détecte les coupures.
+ * Le canal de données est « négocié » (id 0) : pas d'échange supplémentaire pour l'ouvrir. Un message de
+ * vie (ping) détecte les coupures.
  */
 
-import { HEARTBEAT_MS, HEARTBEAT_TIMEOUT_MS, ICE_GATHER_TIMEOUT_MS, ICE_SERVERS } from '../config/network';
-import { buildSdp, decodeDesc, encodeDesc, parseSdp } from './sdpCodec';
+import { HEARTBEAT_MS, HEARTBEAT_TIMEOUT_MS } from '../config/network';
 import type { RawLink } from './hub';
+import type { IceWire } from './signal';
 
-export type LinkState = 'new' | 'waiting-answer' | 'connecting' | 'open' | 'closed' | 'failed';
+export type LinkState = 'new' | 'connecting' | 'open' | 'closed' | 'failed';
+
+/** Ce que la couche de rencontre attend d'un lien : un lien brut, plus de quoi le négocier. */
+export interface RtcLink extends RawLink {
+  createOffer(): Promise<string>;
+  acceptOffer(sdp: string): Promise<string>;
+  acceptAnswer(sdp: string): Promise<void>;
+  /** Candidats reçus de l'autre côté (gardés en attente tant que sa description n'est pas posée). */
+  addCandidates(list: IceWire[]): void;
+  /** Un candidat local vient d'être trouvé : à envoyer à l'autre côté. */
+  onCandidate: ((c: IceWire) => void) | null;
+  /** Le lien est fermé ou a échoué (avant ou après son ouverture). */
+  onDead: (() => void) | null;
+}
+
+/** Fabrique un lien (après avoir demandé les serveurs ICE, relais TURN compris). */
+export type LinkFactory = () => Promise<RtcLink>;
 
 /** Un lien brut entre deux appareils (voir net/hub.ts pour l'étoile hôte / invités). */
-export class PeerLink implements RawLink {
+export class PeerLink implements RtcLink {
   private pc: RTCPeerConnection;
   private dc: RTCDataChannel;
   private heartbeat: number | undefined;
   private lastSeen = 0;
+  private remoteSet = false;
+  private queued: IceWire[] = [];
   state: LinkState = 'new';
   onMessage: ((text: string) => void) | null = null;
   onStatus: ((connected: boolean) => void) | null = null;
-  /** Changement d'état détaillé (pour l'écran de connexion). */
-  onState: ((s: LinkState) => void) | null = null;
+  onCandidate: ((c: IceWire) => void) | null = null;
+  onDead: (() => void) | null = null;
 
-  constructor() {
-    this.pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  constructor(iceServers: RTCIceServer[]) {
+    this.pc = new RTCPeerConnection({ iceServers });
     this.dc = this.pc.createDataChannel('boatbattle', { negotiated: true, id: 0, ordered: true });
     this.dc.onopen = () => this.setState('open');
     this.dc.onclose = () => this.setState('closed');
@@ -38,6 +57,11 @@ export class PeerLink implements RawLink {
       this.lastSeen = Date.now();
       if (ev.data === '{"t":"ping"}') return; // message de vie
       if (typeof ev.data === 'string') this.onMessage?.(ev.data);
+    };
+    this.pc.onicecandidate = (e) => {
+      const c = e.candidate;
+      if (!c || !c.candidate) return; // fin de la collecte
+      this.onCandidate?.({ candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex });
     };
     this.pc.onconnectionstatechange = () => {
       const s = this.pc.connectionState;
@@ -55,8 +79,8 @@ export class PeerLink implements RawLink {
     const wasOpen = this.state === 'open';
     // Après une fermeture/échec, on ne revient pas en arrière.
     if ((this.state === 'closed' || this.state === 'failed') && s !== 'closed') return;
+    const wasDead = this.state === 'closed' || this.state === 'failed';
     this.state = s;
-    this.onState?.(s);
     if (s === 'open') {
       this.lastSeen = Date.now();
       this.startHeartbeat();
@@ -65,6 +89,7 @@ export class PeerLink implements RawLink {
       this.stopHeartbeat();
       this.onStatus?.(false);
     }
+    if ((s === 'closed' || s === 'failed') && !wasDead) this.onDead?.();
   }
 
   private startHeartbeat(): void {
@@ -112,68 +137,43 @@ export class PeerLink implements RawLink {
     this.setState('closed');
   }
 
-  /** Attend la fin de la collecte des candidats ICE (ou un délai raisonnable). */
-  private waitForIce(): Promise<void> {
-    return new Promise((resolve) => {
-      if (this.pc.iceGatheringState === 'complete') return resolve();
-      let srflxSeen = false;
-      let early: number | undefined;
-      const done = () => {
-        window.clearTimeout(timer);
-        if (early) window.clearTimeout(early);
-        this.pc.removeEventListener('icegatheringstatechange', onState);
-        this.pc.removeEventListener('icecandidate', onCand);
-        resolve();
-      };
-      const onState = () => this.pc.iceGatheringState === 'complete' && done();
-      const onCand = (e: RTCPeerConnectionIceEvent) => {
-        if (!e.candidate) return done();
-        // Dès qu'on a une adresse publique, on laisse encore un court délai puis on y va.
-        if (!srflxSeen && / typ srflx /.test(e.candidate.candidate)) {
-          srflxSeen = true;
-          early = window.setTimeout(done, 1200);
-        }
-      };
-      const timer = window.setTimeout(done, ICE_GATHER_TIMEOUT_MS);
-      this.pc.addEventListener('icegatheringstatechange', onState);
-      this.pc.addEventListener('icecandidate', onCand);
-    });
+  private async setRemote(type: 'offer' | 'answer', sdp: string): Promise<void> {
+    await this.pc.setRemoteDescription({ type, sdp });
+    this.remoteSet = true;
+    const waiting = this.queued;
+    this.queued = [];
+    this.addCandidates(waiting);
   }
 
-  private localCode(type: 'offer' | 'answer'): string {
-    const sdp = this.pc.localDescription?.sdp;
-    if (!sdp) throw new Error('Description locale absente');
-    const desc = parseSdp(sdp, type);
-    if (desc.candidates.length === 0) throw new Error('Aucune adresse réseau trouvée. Vérifiez la connexion (wifi ou données mobiles).');
-    return encodeDesc(desc);
-  }
-
-  /** Téléphone A : crée le code d'invitation. */
+  /** Invité : produit l'offre. Les candidats suivent par `onCandidate`. */
   async createOffer(): Promise<string> {
     const offer = await this.pc.createOffer();
     await this.pc.setLocalDescription(offer);
-    await this.waitForIce();
-    this.setState('waiting-answer');
-    return this.localCode('offer');
+    this.setState('connecting');
+    return this.pc.localDescription?.sdp ?? offer.sdp ?? '';
   }
 
-  /** Téléphone B : lit le code d'invitation et produit le code de réponse. */
-  async acceptOffer(text: string): Promise<string> {
-    const desc = decodeDesc(text);
-    if (desc.type !== 'offer') throw new Error("Ce code est un code de réponse : il faut le coller sur le téléphone qui a créé l'invitation.");
-    await this.pc.setRemoteDescription({ type: 'offer', sdp: buildSdp(desc) });
+  /** Hôte : lit l'offre et produit la réponse. */
+  async acceptOffer(sdp: string): Promise<string> {
+    await this.setRemote('offer', sdp);
     const answer = await this.pc.createAnswer();
     await this.pc.setLocalDescription(answer);
-    await this.waitForIce();
     this.setState('connecting');
-    return this.localCode('answer');
+    return this.pc.localDescription?.sdp ?? answer.sdp ?? '';
   }
 
-  /** Téléphone A : lit le code de réponse ; la connexion s'établit ensuite toute seule. */
-  async acceptAnswer(text: string): Promise<void> {
-    const desc = decodeDesc(text);
-    if (desc.type !== 'answer') throw new Error("Ce code est un code d'invitation. Il faut coller le code de RÉPONSE affiché par l'autre téléphone.");
-    this.setState('connecting');
-    await this.pc.setRemoteDescription({ type: 'answer', sdp: buildSdp(desc) });
+  /** Invité : lit la réponse ; la connexion s'établit ensuite toute seule. */
+  async acceptAnswer(sdp: string): Promise<void> {
+    await this.setRemote('answer', sdp);
+  }
+
+  addCandidates(list: IceWire[]): void {
+    if (this.state === 'closed' || this.state === 'failed') return;
+    if (!this.remoteSet) {
+      if (this.queued.length < 100) this.queued.push(...list);
+      return;
+    }
+    // Un candidat illisible ou inutile est simplement ignoré par le navigateur.
+    for (const c of list) void this.pc.addIceCandidate(c).catch(() => undefined);
   }
 }

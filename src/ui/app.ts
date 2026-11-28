@@ -1,6 +1,7 @@
 /**
- * Contrôleur de l'application : navigation entre écrans, sauvegarde, modes de jeu,
- * connexion en étoile (l'hôte accueille jusqu'à 3 invités et relaie).
+ * Contrôleur de l'application : navigation entre écrans, sauvegarde, modes de jeu, et parties en
+ * ligne (publier, rejoindre, recherche aléatoire, reprise) ; la connexion reste en étoile : l'hôte
+ * accueille jusqu'à 3 invités et relaie.
  */
 
 import { edgeLabel, isInsuredMiss, sameEdge, type Edge } from '../engine';
@@ -14,13 +15,15 @@ import { PlayerSession, freshState, newGameId, type Mode, type SessionEvent, typ
 import { createLocalPair } from '../game/transport';
 import { Sandbox, robotCountOf, type RobotCount } from '../game/sandbox';
 import { sandboxBanner } from './screens/sandbox';
-import { HubGuest, HubHost } from '../net/hub';
-import type { PeerLink } from '../net/peer';
-import { decodeDesc, extractCode } from '../net/sdpCodec';
+import type { HubGuest } from '../net/hub';
+import { HostGame, RandomSearch, Reconnector, createGuestSession, createHostSession, joinHost, type JoinFailure, type JoinHandle, type ReconnectState } from '../net/online';
+import type { GameAd } from '../game/lobby';
+import { defaultGameName, gameNameError, playerNameError } from '../game/moderation';
+import { OnlineCtl, hostSetupFromSettings } from './onlineCtl';
 import { buzz, confirmBox, h, modal, toast } from './dom';
 import { clearEmotes, showEmote } from './emotes';
-import { renderConnect, type ConnectOptions } from './screens/connect';
-import { renderHandoff, renderLobby, renderOver, renderPlacement, renderPlaying, renderReview, renderWaiting } from './screens/game';
+import { renderBrowse, renderCreate, renderOnlineLobby, renderSeek, type CreateForm } from './screens/online';
+import { renderHandoff, renderOver, renderPlacement, renderPlaying, renderReview, renderWaiting } from './screens/game';
 import { renderHome, rulesContent } from './screens/home';
 import { renderSettings } from './screens/settings';
 import { renderTutorial } from './screens/tutorial';
@@ -67,7 +70,13 @@ export interface GameCtx {
   sandbox?: Sandbox;
 }
 
-type Ctx = { kind: 'home' } | { kind: 'settings'; el: HTMLElement } | { kind: 'history'; el: HTMLElement; dispose: () => void } | { kind: 'connect'; dispose: () => void; el: HTMLElement; session: PlayerSession } | GameCtx;
+type Ctx =
+  | { kind: 'home' }
+  | { kind: 'settings'; el: HTMLElement }
+  | { kind: 'history'; el: HTMLElement; dispose: () => void }
+  /** Écrans des parties en ligne hors partie (créer, liste, recherche) : ils gèrent leur propre affichage. */
+  | { kind: 'online'; el: HTMLElement; dispose: () => void }
+  | GameCtx;
 
 interface WakeLockLike {
   release(): Promise<void>;
@@ -95,8 +104,13 @@ export class App {
   private renderQueued = false;
   private pendingRender = false;
   private lastKey = '';
-  /** Hub réseau courant (gardé même si on revient à l'accueil). */
-  private hub: HubHost | HubGuest | null = null;
+  /** Parties en ligne : point de rencontre et fabrique de liens. */
+  readonly online = new OnlineCtl();
+  /**
+   * Partie en ligne vivante (gardée même si on revient à l'accueil : l'hôte continue de relayer).
+   * `host` : je suis l'hôte ; `guestHub` et `reconnector` : je suis invité.
+   */
+  private live: { session: PlayerSession; host: HostGame | null; guestHub: HubGuest | null; reconnector: Reconnector | null; cleanup: (() => void)[] } | null = null;
   private wakeLock: WakeLockLike | null = null;
   /** Historique des parties : enregistre chaque partie terminée, une seule fois. */
   private recorder = new HistoryRecorder(store);
@@ -114,10 +128,11 @@ export class App {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') void this.updateWakeLock();
     });
-    // Lien d'invitation ouvert alors que l'app est déjà affichée dans cet onglet.
-    window.addEventListener('hashchange', () => void this.handleHash());
-    void this.handleHash();
-    if (this.ctx.kind === 'home') this.render();
+    // Salon publié puis abandonné (appli fermée avant le lancement) : rien à reprendre, la sauvegarde est retirée.
+    if (store.getItem(KEY_CURRENT) === 'online' && !this.loadSaved()) this.clearSaved();
+    // L'onglet se ferme : les invités d'un salon pas encore lancé sont prévenus tout de suite (au mieux).
+    window.addEventListener('pagehide', () => this.dismissGuests('L’hôte a quitté la partie.'));
+    this.render();
   }
 
   // ---------- rendu ----------
@@ -127,7 +142,7 @@ export class App {
       this.pendingRender = true;
       return;
     }
-    if (this.ctx.kind === 'connect' || this.ctx.kind === 'settings' || this.ctx.kind === 'history') {
+    if (this.ctx.kind === 'online' || this.ctx.kind === 'settings' || this.ctx.kind === 'history') {
       if (this.root.firstChild !== this.ctx.el) this.root.replaceChildren(this.ctx.el);
       this.lastKey = this.ctx.kind;
       return;
@@ -149,7 +164,7 @@ export class App {
       } else {
         const phase = session.phase;
         key = `game-${ctx.viewer}-${phase}-${this.ui.tab}-${this.ui.target ?? 'all'}`;
-        if (phase === 'lobby') el = renderLobby(this, ctx, session);
+        if (phase === 'lobby') el = renderOnlineLobby(this, ctx, session);
         else if (phase === 'review') el = renderReview(this, ctx, session);
         else if (phase === 'setup') el = renderPlacement(this, ctx, session);
         else if (phase === 'waiting') el = renderWaiting(this, ctx, session);
@@ -231,8 +246,10 @@ export class App {
     const mode = store.getItem(KEY_CURRENT) as Mode | null;
     if (mode !== 'online' && mode !== 'local' && mode !== 'bot') return null;
     if (mode === 'online') {
-      const s = PlayerSession.load(store, keyFor('online', 0));
-      return s ? { mode, sessions: { [s.state.me]: s } } : null;
+      const s = this.live?.session ?? PlayerSession.load(store, keyFor('online', 0));
+      // Une partie publiée mais jamais lancée ne se reprend pas : son annonce a disparu avec son créateur.
+      if (!s || (!s.state.launched && this.live?.session !== s)) return null;
+      return { mode, sessions: { [s.state.me]: s } };
     }
     const a = PlayerSession.load(store, keyFor(mode, 0));
     const b = PlayerSession.load(store, keyFor(mode, 1));
@@ -270,70 +287,265 @@ export class App {
     return confirmBox('Nouvelle partie ?', 'La partie sauvegardée sera remplacée.', 'Continuer', true);
   }
 
-  async startOnline(role: 'host' | 'guest', prefill?: string): Promise<void> {
+  // ---------- parties en ligne ----------
+
+  /** Prénom vérifié pour jouer avec des inconnus, et parties en ligne disponibles ; sinon un message et null. */
+  private onlineName(): string | null {
     const name = this.requireName();
-    if (!name) return;
-    if (!(await this.confirmReplace())) return;
-    this.clearSaved();
-    this.closeHub();
-    const session = new PlayerSession(
-      freshState('online', role === 'host' ? 0 : 1, name, role === 'host' ? newGameId() : '', role === 'host' ? activeSet() : null, spellConfig(), undefined, role === 'host' ? turnLimit() : 0, role === 'host' ? resolveMode(gameModeSetting(), 'online') : undefined),
-      store,
-      keyFor('online', 0),
-    );
-    session.persist();
-    session.setMyProfile(peekPublicProfile(store, name));
-    store.setItem(KEY_CURRENT, 'online');
-    this.ui = defaultUi();
-    if (role === 'host') this.hostHub(session);
-    this.openConnect({ session, role, reconnect: false, prefill });
+    if (!name) return null;
+    const err = playerNameError(name);
+    if (err) {
+      toast(err, 'warn', 5000);
+      (document.getElementById('name') as HTMLInputElement | null)?.focus();
+      return null;
+    }
+    if (!this.online.deps()) {
+      toast('Les parties en ligne ne sont pas disponibles sur ce navigateur.', 'error', 5000);
+      return null;
+    }
+    return name;
   }
 
-  /** Crée le hub de l'hôte et y branche la session. */
-  private hostHub(session: PlayerSession): HubHost {
-    const hub = new HubHost((hello) => session.admit(hello));
-    hub.onSendFailed = (to) => toast(`Un message n’a pas pu être envoyé à ${to === 'all' ? 'tout le monde' : session.nameOf(to)} (connexion instable ou message trop gros). Touche « Renvoyer » ou reconnecte-toi.`, 'warn', 5000);
-    hub.onAdmitted = (peer) => {
-      if (this.hub !== hub) return;
+  private openOnlineScreen(screen: { el: HTMLElement; dispose: () => void }): void {
+    this.disposeCtx();
+    this.ctx = { kind: 'online', el: screen.el, dispose: screen.dispose };
+    this.render();
+  }
+
+  /** « Créer une partie » : réglages, nom, nombre de joueurs, publique ou privée. */
+  openCreate(): void {
+    const name = this.onlineName();
+    if (!name) return;
+    this.openOnlineScreen(renderCreate(this, defaultGameName(name)));
+  }
+
+  /** « Publier ma partie ». Rend le message d'erreur à afficher dans le formulaire, ou null si c'est publié. */
+  async publish(form: CreateForm): Promise<string | null> {
+    const name = this.onlineName();
+    const deps = this.online.deps();
+    if (!name || !deps) return 'Les parties en ligne ne sont pas disponibles.';
+    const bad = gameNameError(form.gameName);
+    if (bad) return bad;
+    if (!(await this.confirmReplace())) return null;
+    this.closeOnline();
+    this.clearSaved();
+    const session = createHostSession(hostSetupFromSettings(name, form.gameName.trim().replace(/\s+/g, ' '), form.seats, form.pub), store, keyFor('online', 0));
+    session.setMyProfile(peekPublicProfile(store, name));
+    store.setItem(KEY_CURRENT, 'online');
+    const game = this.adoptHost(new HostGame(deps, session));
+    game.room.publish();
+    this.ui = defaultUi();
+    this.enterOnlineGame(session);
+    return null;
+  }
+
+  /** Branche une partie dont ce téléphone est l'hôte (annonces, arrivées, messages non partis). */
+  private adoptHost(game: HostGame): HostGame {
+    const session = game.session;
+    this.live = { session, host: game, guestHub: null, reconnector: null, cleanup: [] };
+    game.hub.onSendFailed = (to) => toast(`Un message n’a pas pu être envoyé à ${to === 'all' ? 'tout le monde' : session.nameOf(to)} (connexion instable ou message trop gros). Touche « Renvoyer ».`, 'warn', 5000);
+    game.room.onAdmitted = (peer) => {
+      if (this.live?.host !== game) return;
       buzz(30);
-      toast(`${session.nameOf(peer) || 'Un joueur'} est connecté.`, 'ok');
-      if (this.ctx.kind === 'connect') this.enterOnlineGame(session);
-      else this.scheduleRender();
+      // Le prénom arrive juste après l'accueil : on l'annonce une fois connu.
+      setTimeout(() => this.live?.host === game && toast(session.state.launched ? `${session.nameOf(peer)} est de retour.` : `${session.nameOf(peer)} a rejoint la partie.`, 'ok'), 250);
+      this.scheduleRender();
     };
-    this.hub = hub;
-    session.attach(hub);
-    return hub;
+    let wasIdle = false;
+    game.room.onChange = () => {
+      if (this.live?.host !== game) return;
+      if (game.room.idle && !wasIdle) toast('Ta partie a été retirée de la liste après 10 minutes sans activité. Touche « Republier » pour la remettre.', 'warn', 7000);
+      wasIdle = game.room.idle;
+      this.scheduleRender();
+    };
+    return game;
+  }
+
+  /** Branche une partie rejointe : liaison à surveiller, reprise automatique, retrait par l'hôte. */
+  private adoptGuest(session: PlayerSession, hub: HubGuest | null): void {
+    const deps = this.online.deps();
+    const cleanup: (() => void)[] = [];
+    const reconnector = deps ? new Reconnector(deps, session) : null;
+    const live = { session, host: null, guestHub: hub, reconnector, cleanup };
+    this.live = live;
+    const wire = (h2: HubGuest) => {
+      h2.onSendFailed = () => toast('Un message n’a pas pu être envoyé à l’hôte (connexion instable ou message trop gros). Touche « Renvoyer ».', 'warn', 5000);
+      h2.onKicked = (reason) => this.live === live && this.leftByHost(reason || 'L’hôte t’a retiré de la partie.');
+    };
+    if (hub) wire(hub);
+    if (!reconnector) return;
+    reconnector.onHub = (h2) => {
+      if (this.live !== live) return h2.close();
+      live.guestHub = h2;
+      wire(h2);
+      buzz(30);
+      toast('Reconnecté à l’hôte.', 'ok');
+      this.scheduleRender();
+    };
+    reconnector.onState = () => {
+      if (this.live !== live) return;
+      if (reconnector.state === 'refused') toast(`Reprise impossible : ${reconnector.reason || 'l’hôte a refusé la connexion.'}`, 'error', 7000);
+      // Salon pas encore lancé et hôte injoignable : la partie n'existe plus (son annonce est partie avec lui).
+      if (!session.state.launched && (reconnector.state === 'refused' || (reconnector.state === 'absent' && reconnector.failures >= 2))) {
+        this.leftByHost('La partie n’existe plus : son créateur est parti.');
+        return;
+      }
+      this.scheduleRender();
+    };
+    cleanup.push(session.onChange(() => !session.connected && reconnector.lost()));
+    const wake = () => {
+      if (document.visibilityState === 'visible' && !session.connected) reconnector.retry();
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', wake);
+    cleanup.push(() => {
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('online', wake);
+    });
+    if (!session.connected) reconnector.lost();
+  }
+
+  /** L'hôte m'a retiré, a annulé, ou n'existe plus : retour à l'accueil, sans sauvegarde. */
+  private leftByHost(message: string): void {
+    const session = this.live?.session;
+    this.closeOnline();
+    this.clearSaved();
+    toast(message, 'warn', 6000);
+    if (this.ctx.kind === 'game' && this.ctx.mode === 'online' && Object.values(this.ctx.sessions)[0] === session) this.goHome();
+    else this.scheduleRender();
+  }
+
+  /** Hôte, salon pas encore lancé : prévient chaque invité avant de partir (ils ne tenteront pas de revenir). */
+  private dismissGuests(reason: string): void {
+    const game = this.live?.host;
+    if (!game || game.session.state.launched) return;
+    for (let i = game.session.state.players.length - 1; i >= 1; i--) game.session.kick(i as PlayerIndex, reason);
+  }
+
+  /** « Rejoindre une partie » : liste en direct, fiche, code privé. */
+  openBrowse(): void {
+    if (!this.onlineName()) return;
+    this.openOnlineScreen(renderBrowse(this));
   }
 
   /**
-   * Appelé par l'écran de connexion dès qu'un lien est créé (avant même qu'il s'ouvre) :
-   * l'hôte l'ajoute à son hub, l'invité s'en sert pour rejoindre le hub de l'hôte.
+   * Rejoint la partie de cette fiche (rejoindre vaut acceptation de son jeu de pièces). `handle` reçoit de
+   * quoi annuler. Rend null si c'est fait (l'écran change), sinon la raison de l'échec.
    */
-  prepareLink(session: PlayerSession, link: PeerLink): void {
-    if (session.state.me === 0) {
-      const hub = this.hub instanceof HubHost ? this.hub : this.hostHub(session);
-      hub.addLink(link);
+  async joinGame(ad: GameAd, handle?: (h: JoinHandle) => void): Promise<JoinFailure | null> {
+    const name = this.onlineName();
+    const deps = this.online.deps();
+    if (!name || !deps) return 'error';
+    if (!(await this.confirmReplace())) return 'cancelled';
+    this.closeOnline();
+    this.clearSaved();
+    const session = createGuestSession(name, ad, store, keyFor('online', 0));
+    session.setMyProfile(peekPublicProfile(store, name));
+    const attempt = joinHost({ ...deps, session, key: ad.room, re: false });
+    handle?.(attempt);
+    const r = await attempt.done;
+    if (!r.ok) {
+      this.clearSaved();
+      return r.why;
+    }
+    store.setItem(KEY_CURRENT, 'online');
+    this.adoptGuest(session, r.hub);
+    buzz(30);
+    this.ui = defaultUi();
+    this.enterOnlineGame(session);
+    return null;
+  }
+
+  /** « Partie aléatoire » : la partie qui attend depuis le plus longtemps, ou un jumelage avec un autre chercheur. */
+  async openSeek(): Promise<void> {
+    const name = this.onlineName();
+    const deps = this.online.deps();
+    if (!name || !deps) return;
+    if (!(await this.confirmReplace())) return;
+    this.closeOnline();
+    this.clearSaved();
+    const profile = peekPublicProfile(store, name);
+    const search = new RandomSearch({
+      ...deps,
+      guestSession: (ad) => {
+        const s = createGuestSession(name, ad, store, keyFor('online', 0));
+        s.setMyProfile(profile);
+        return s;
+      },
+      hostGame: () => {
+        const s = createHostSession(hostSetupFromSettings(name, defaultGameName(name), 2, true, true), store, keyFor('online', 0));
+        s.setMyProfile(profile);
+        return new HostGame(deps, s);
+      },
+    });
+    search.onDone = (r) => {
+      store.setItem(KEY_CURRENT, 'online');
+      const session = r.kind === 'host' ? this.adoptHost(r.game).session : r.session;
+      if (r.kind === 'guest') this.adoptGuest(r.session, r.hub);
+      buzz(40);
+      toast(r.kind === 'host' ? 'Adversaire trouvé : la partie démarre avec tes réglages.' : `Partie trouvée : ${r.ad.name}.`, 'ok', 4000);
+      this.ui = defaultUi();
+      this.enterOnlineGame(session);
+    };
+    this.openOnlineScreen(
+      renderSeek(this, search, () => {
+        search.cancel();
+        this.clearSaved();
+        this.goHome();
+      }),
+    );
+    search.start();
+  }
+
+  // ---------- salon d'une partie publiée ----------
+
+  /** Hôte : la partie en ligne dont ce téléphone est l'hôte (salon, pouvoirs de l'hôte). */
+  hostRoom(session: PlayerSession): HostGame['room'] | null {
+    return this.live?.host && this.live.session === session ? this.live.host.room : null;
+  }
+
+  /** Invité : où en est la reprise de la liaison (pour le bandeau). */
+  reconnectState(session: PlayerSession): ReconnectState {
+    return this.live?.session === session ? (this.live.reconnector?.state ?? 'idle') : 'idle';
+  }
+
+  /** Hôte, seul dans son salon : revient au formulaire pour changer les réglages (l'annonce est retirée entre-temps). */
+  editPublication(): void {
+    const game = this.live?.host;
+    if (!game || game.session.state.players.length > 1 || game.session.state.launched) {
+      toast('Les réglages ne changent plus dès qu’un joueur a rejoint.', 'warn');
       return;
     }
-    if (this.hub) this.hub.close();
-    const guest = new HubGuest(link, session.hello);
-    guest.onSendFailed = () => toast('Un message n’a pas pu être envoyé à l’hôte (connexion instable ou message trop gros). Touche « Renvoyer » ou reconnecte-toi.', 'warn', 5000);
-    guest.onWelcome = (you, token) => {
-      session.setIndex(you);
-      session.setToken(token);
-    };
-    guest.onReject = (reason) => toast(`Connexion refusée : ${reason}`, 'error', 6000);
-    this.hub = guest;
-    session.attach(guest);
-    const prevStatus = guest.onStatus;
-    guest.onStatus = (up) => {
-      prevStatus?.(up);
-      if (up && this.hub === guest) {
-        buzz(30);
-        toast('Connecté à l’hôte !', 'ok');
-        if (this.ctx.kind === 'connect') this.enterOnlineGame(session);
-      } else this.scheduleRender();
-    };
+    const prev = game.session.state.room;
+    this.closeOnline();
+    this.clearSaved();
+    this.openOnlineScreen(renderCreate(this, prev?.name ?? defaultGameName(this.myName()), prev ? { seats: prev.seats, pub: prev.pub } : undefined));
+  }
+
+  /** Quitter le salon : l'hôte annule sa publication (les invités sont prévenus), un invité libère sa place. */
+  async leaveLobby(): Promise<void> {
+    const live = this.live;
+    if (!live) return this.goHome();
+    const host = live.host !== null;
+    const others = live.session.state.players.length - 1;
+    const ok = await confirmBox(host ? 'Annuler la publication ?' : 'Quitter cette partie ?', host ? (others > 0 ? 'La partie sera retirée et les joueurs présents seront renvoyés à l’accueil.' : 'La partie sera retirée de la liste.') : 'Ta place sera libérée pour un autre joueur.', host ? 'Annuler la publication' : 'Quitter', true);
+    if (!ok || this.live !== live) return;
+    this.dismissGuests('L’hôte a annulé la partie.');
+    this.disposeCtx();
+    this.closeOnline(host ? 350 : 0);
+    this.clearSaved();
+    this.goHome();
+  }
+
+  /** Hôte, écran de fin : retour au salon et partie remise dans la liste (la place d'un joueur parti redevient libre). */
+  republish(): void {
+    const game = this.live?.host;
+    if (!game) return;
+    if (game.session.state.launched) this.rematch(true);
+    if (game.session.state.launched) return;
+    game.room.publish();
+    toast(game.session.state.room?.pub ? 'Partie republiée : la place libre est de nouveau dans la liste.' : 'Partie rouverte : le code fonctionne de nouveau.', 'ok', 4000);
+    this.scheduleRender();
   }
 
   async startLocal(): Promise<void> {
@@ -646,25 +858,10 @@ export class App {
     this.deferVersus(ctx, () => this.openVersus(() => pairCards(mode, peekPublicProfile(store, a.state.myName), [a.state.myName, b.state.myName])));
   }
 
-  // ---------- connexion réseau ----------
-
-  private openConnect(opts: ConnectOptions): void {
-    this.disposeCtx();
-    const { el, dispose } = renderConnect(this, opts);
-    this.ctx = { kind: 'connect', el, dispose, session: opts.session };
-    this.render();
-  }
+  // ---------- partie en ligne en cours ----------
 
   private enterOnlineGame(session: PlayerSession): void {
-    if (this.ctx.kind === 'connect') {
-      // ne pas fermer le lien qui vient de s'ouvrir
-      const c = this.ctx;
-      this.ctx = { kind: 'home' };
-      c.dispose();
-    } else {
-      this.disposeCtx();
-    }
-    if (session.state.me === 0 && !(this.hub instanceof HubHost)) this.hostHub(session);
+    this.disposeCtx();
     const ctx: GameCtx = { kind: 'game', mode: 'online', sessions: { [session.state.me]: session }, viewer: session.state.me, handoff: null, handoffInfo: null, cleanup: [] };
     this.recorder.watch([session]);
     this.ctx = ctx;
@@ -674,33 +871,42 @@ export class App {
     this.render();
   }
 
-  leaveConnect(): void {
-    if (this.ctx.kind !== 'connect') return;
-    const session = this.ctx.session;
-    const st = session.state;
-    const inProgress = st.gameId && (st.ready || st.log.length > 0 || st.placement.length > 0 || st.players.length > 1);
-    if (inProgress) this.enterOnlineGame(session);
-    else this.goHome();
-  }
-
-  /** Reconnexion (ou invitation d'un autre joueur pour l'hôte). */
+  /** Bouton « Reconnecter » : l'invité relance la reprise ; l'hôte n'a rien à faire, les joueurs reviennent d'eux-mêmes. */
   reconnect(): void {
     if (this.ctx.kind !== 'game' || this.ctx.mode !== 'online') return;
     const session = this.ctx.sessions[this.ctx.viewer]!;
-    this.openConnect({ session, role: session.state.me === 0 ? 'host' : 'guest', reconnect: true });
+    if (session.state.me === 0) {
+      toast('Les joueurs reviennent tout seuls dès qu’ils retrouvent du réseau : garde l’appli ouverte.', 'info', 5000);
+      return;
+    }
+    const rec = this.live?.session === session ? this.live.reconnector : null;
+    if (!rec || !Reconnector.canResume(session)) {
+      toast('Cette partie ne peut pas être reprise depuis ce téléphone.', 'warn', 5000);
+      return;
+    }
+    toast('Reconnexion…', 'info', 2000);
+    rec.retry();
   }
 
-  /** Hôte, dans le salon : invite un joueur de plus. */
-  invite(): void {
-    if (this.ctx.kind !== 'game' || this.ctx.mode !== 'online') return;
-    const session = this.ctx.sessions[this.ctx.viewer]!;
-    if (session.state.me !== 0) return;
-    this.openConnect({ session, role: 'host', reconnect: false });
-  }
-
-  private closeHub(): void {
-    this.hub?.close();
-    this.hub = null;
+  /**
+   * Ferme la partie en ligne vivante (liens, point de rencontre, reprise). `delayMs` : laisse aux derniers
+   * messages (adieu aux invités) le temps de partir avant de couper les liens.
+   */
+  private closeOnline(delayMs = 0): void {
+    const live = this.live;
+    this.live = null;
+    if (!live) return;
+    live.cleanup.forEach((f) => f());
+    live.reconnector?.stop();
+    const close = () => {
+      live.host?.dispose();
+      live.guestHub?.close();
+      live.session.detach();
+    };
+    if (delayMs > 0) {
+      live.host?.room.unpublish(); // l'annonce sort de la liste tout de suite
+      setTimeout(close, delayMs);
+    } else close();
   }
 
   // ---------- reprise ----------
@@ -714,15 +920,30 @@ export class App {
     this.ui = defaultUi();
     if (saved.mode === 'online') {
       const s = Object.values(saved.sessions)[0]!;
-      this.closeHub();
-      if (s.state.me === 0) this.hostHub(s);
-      if (s.neverConnected) {
-        // jamais connecté (hôte sans invité, invité jamais accueilli) : on reprend la connexion
-        this.openConnect({ session: s, role: s.state.me === 0 ? 'host' : 'guest', reconnect: false });
+      // La partie tourne encore dans cet onglet (retour par l'accueil) : on y revient telle quelle.
+      if (this.live?.session === s) {
+        this.enterOnlineGame(s);
+        if (s.state.me !== 0 && !s.connected) this.live.reconnector?.retry();
         return;
       }
+      const deps = this.online.deps();
+      this.closeOnline();
+      if (!deps) {
+        this.enterOnlineGame(s);
+        toast('Partie reprise hors ligne : les parties en ligne ne sont pas disponibles sur ce navigateur.', 'warn', 5000);
+        return;
+      }
+      if (s.state.me === 0) {
+        // L'hôte rouvre ses canaux de reprise : les joueurs reviennent d'eux-mêmes.
+        this.adoptHost(new HostGame(deps, s));
+        this.enterOnlineGame(s);
+        if (s.phase !== 'over') toast('Partie reprise : les joueurs se reconnectent tout seuls.', 'info', 4000);
+        return;
+      }
+      this.adoptGuest(s, null);
       this.enterOnlineGame(s);
-      toast('Partie reprise hors ligne : touche « Reconnecter ».', 'info', 4000);
+      if (!Reconnector.canResume(s)) toast('Partie reprise hors ligne : elle ne peut pas être reconnectée depuis ce téléphone.', 'warn', 6000);
+      else if (s.phase !== 'over') toast('Reprise de la partie : reconnexion à l’hôte…', 'info', 3000);
       return;
     }
     this.enterPairGame(saved.mode, saved.sessions[0]!, saved.sessions[1]!);
@@ -741,7 +962,7 @@ export class App {
       c.cleanup.forEach((f) => f());
       clearEmotes();
       for (const s of Object.values(c.sessions)) if (s && c.mode !== 'online') s.detach();
-    } else if (c.kind === 'connect' || c.kind === 'history') {
+    } else if (c.kind === 'online' || c.kind === 'history') {
       c.dispose();
     }
     this.ctx = { kind: 'home' };
@@ -821,6 +1042,11 @@ export class App {
       else if (t === 'rules') await modal('Règles du jeu', rulesContent(), [{ label: 'Compris', value: 'ok', kind: 'primary' }]);
       return;
     }
+    // Salon d'une partie publiée : le bouton d'accueil annule la publication ou libère la place.
+    if (this.ctx.kind === 'game' && this.ctx.mode === 'online' && this.ctx.sessions[this.ctx.viewer]?.phase === 'lobby') {
+      await this.leaveLobby();
+      return;
+    }
     const v = await modal('Menu', h('p', { class: 'muted' }, 'La partie est sauvegardée automatiquement sur ce téléphone.'), [
       { label: 'Règles', value: 'rules' },
       { label: 'Abandonner', value: 'quit', kind: 'danger' },
@@ -830,8 +1056,9 @@ export class App {
     else if (v === 'rules') await modal('Règles du jeu', rulesContent(), [{ label: 'Compris', value: 'ok', kind: 'primary' }]);
     else if (v === 'quit') {
       if (await confirmBox('Abandonner la partie ?', 'La sauvegarde de cette partie sera effacée de ce téléphone.', 'Abandonner', true)) {
+        this.dismissGuests('L’hôte a quitté la partie.');
         this.disposeCtx();
-        this.closeHub();
+        this.closeOnline(350);
         this.clearSaved();
         this.goHome();
       }
@@ -897,52 +1124,6 @@ export class App {
     }
     this.render();
     if (ctx.mode !== 'online' && ctx.sessions[1]) this.showPairVersus(ctx.mode, host, ctx.sessions[1]); // une revanche est une nouvelle partie
-  }
-
-  // ---------- lien d'invitation (#c=...) ----------
-
-  private async handleHash(): Promise<void> {
-    const m = location.hash.match(/[#&]c=([^&]+)/);
-    if (!m) return;
-    history.replaceState(null, '', location.pathname + location.search);
-    const text = decodeURIComponent(m[1]);
-    const code = extractCode(text);
-    if (!code) return;
-    let type: 'offer' | 'answer';
-    try {
-      type = decodeDesc(code).type;
-    } catch {
-      toast('Lien d’invitation abîmé.', 'error');
-      return;
-    }
-    if (type !== 'offer') {
-      toast('Ce code de réponse doit être collé sur le téléphone qui a créé la partie.', 'warn', 5000);
-      return;
-    }
-    const saved = this.loadSaved();
-    if (saved?.mode === 'online') {
-      const s = Object.values(saved.sessions)[0]!;
-      if (s.state.me !== 0 && s.phase !== 'over' && !s.neverConnected) {
-        // Invitation de reconnexion pour la partie en cours (ce téléphone y a déjà sa place).
-        this.openConnect({ session: s, role: 'guest', reconnect: true, prefill: code });
-        return;
-      }
-    }
-    if (saved && Object.values(saved.sessions)[0]!.phase !== 'over') {
-      const ok = await confirmBox('Rejoindre cette partie ?', 'Une partie est déjà sauvegardée sur ce téléphone : elle sera remplacée.', 'Rejoindre', true);
-      if (!ok) {
-        this.render();
-        return;
-      }
-    }
-    if (!this.myName()) this.setMyName('Invité');
-    this.clearSaved();
-    this.closeHub();
-    const session = new PlayerSession(freshState('online', 1, this.myName(), '', null), store, keyFor('online', 0));
-    session.persist();
-    session.setMyProfile(peekPublicProfile(store, this.myName()));
-    store.setItem(KEY_CURRENT, 'online');
-    this.openConnect({ session, role: 'guest', reconnect: false, prefill: code });
   }
 
   // ---------- écran allumé pendant la partie ----------

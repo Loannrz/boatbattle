@@ -14,7 +14,12 @@ function apply(el: Element, attrs: Attrs | null | undefined) {
     } else if (k === 'html') {
       el.innerHTML = String(v);
     } else if (k === 'style' && typeof v === 'object') {
-      Object.assign((el as HTMLElement).style, v);
+      const st = (el as HTMLElement).style;
+      for (const [name, val] of Object.entries(v as Record<string, unknown>)) {
+        if (val === undefined || val === null) continue;
+        if (name.startsWith('--')) st.setProperty(name, String(val));
+        else (st as unknown as Record<string, unknown>)[name] = val;
+      }
     } else if (v === true) {
       el.setAttribute(k, '');
     } else {

@@ -68,6 +68,7 @@ export function renderAvatarEditor(opts: { avatar: Avatar; onChange(a: Avatar): 
   const doneBtn = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => opts.onDone() }, icon(PI.check), 'Terminé');
   const panel = h('div', { class: 'ed-panel', role: 'tabpanel' });
   const tabsEl = h('div', { class: 'ed-tabs', role: 'tablist', 'aria-label': 'Parties de l’avatar' });
+  const scrollEl = h('main', { class: 'scroll ed-scroll' }, panel, live);
   const tabButtons = new Map<TabId, HTMLButtonElement>();
 
   function paintPreview(): void {
@@ -143,7 +144,7 @@ export function renderAvatarEditor(opts: { avatar: Avatar; onChange(a: Avatar): 
   }
 
   function buildPanel(): void {
-    const keep = new Set(relevantFields(avatar.species));
+    const keep = new Set<AvatarField>(['species', ...relevantFields(avatar.species)]); // l'espèce est toujours proposée
     const fields = TAB_FIELDS[tab].filter((f) => keep.has(f));
     grids = [];
     const rows = fields.map((f) => {
@@ -169,6 +170,7 @@ export function renderAvatarEditor(opts: { avatar: Avatar; onChange(a: Avatar): 
       b.tabIndex = tid === id ? 0 : -1;
     }
     buildPanel();
+    scrollEl.scrollTop = 0;
     if (focus) tabButtons.get(id)?.focus();
   }
 
@@ -206,15 +208,9 @@ export function renderAvatarEditor(opts: { avatar: Avatar; onChange(a: Avatar): 
     'div',
     { class: 'screen avatar-editor' },
     h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', 'aria-label': 'Retour au profil', onclick: () => opts.onDone() }, icon(ICONS.chevronLeft)), h('h1', { class: 'grow' }, 'Mon avatar'), h('span', { class: 'icon-btn placeholder', 'aria-hidden': 'true' })),
-    h(
-      'main',
-      { class: 'scroll' },
-      h('div', { class: 'ed-stage' }, preview, desc),
-      h('div', { class: 'ed-actions' }, diceBtn, undoBtn, doneBtn),
-      tabsEl,
-      panel,
-      live,
-    ),
+    h('div', { class: 'ed-head' }, h('div', { class: 'ed-stage' }, preview, desc), tabsEl),
+    scrollEl,
+    h('div', { class: 'ed-actions' }, diceBtn, undoBtn, doneBtn),
   );
   paintPreview();
   buildPanel();

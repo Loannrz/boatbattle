@@ -127,13 +127,12 @@ describe('bilan par ami : cas limites', () => {
 describe('succès', () => {
   const facts = (games: GameSummary[], extra: Partial<Facts> = {}): Facts => ({ games, puzzle: [], tutorialDone: false, ...extra });
 
-  it('invariants : 25 à 35 succès, ids uniques, chaque cosmétique non gratuit a exactement un succès', () => {
-    expect(ACHIEVEMENTS.length).toBeGreaterThanOrEqual(25);
-    expect(ACHIEVEMENTS.length).toBeLessThanOrEqual(35);
+  it('invariants : 134 succès, ids uniques, chaque cosmétique non gratuit a exactement un succès', () => {
+    expect(ACHIEVEMENTS.length).toBe(134);
     expect(new Set(ACHIEVEMENTS.map((a) => a.id)).size).toBe(ACHIEVEMENTS.length);
     for (const [kind, list] of [['frame', FRAMES], ['banner', BANNERS], ['title', TITLES]] as const) {
       for (const c of list) {
-        const n = ACHIEVEMENTS.filter((a) => a.reward.kind === kind && a.reward.id === c.id).length;
+        const n = ACHIEVEMENTS.filter((a) => a.reward?.kind === kind && a.reward.id === c.id).length;
         expect(n, `${kind} ${c.id}`).toBe(c.free ? 0 : 1);
         expect(unlockerOf(kind, c.id) === null).toBe(!!c.free);
       }
@@ -191,7 +190,7 @@ describe('succès', () => {
     expect(first.states.find((s) => s.def.id === 'first-win')!.unlocked).toBe(true);
     const g2 = [...g1, ...Array.from({ length: 8 }, () => sum())];
     const second = checkAchievements(store, facts(g2), 2000);
-    expect(second.newly.map((s) => s.def.id).sort()).toEqual(['clean-5', 'games-10', 'streak-10', 'streak-3', 'streak-5', 'wins-10']);
+    expect(second.newly.map((s) => s.def.id).sort()).toEqual(['clean-10', 'clean-5', 'duel-5', 'games-10', 'nobad-3', 'nobad-5', 'nomagic', 'streak-10', 'streak-3', 'streak-5', 'streak-7', 'wins-10']);
     expect(checkAchievements(store, facts(g2), 3000).newly).toEqual([]); // jamais deux fois
     // l'historique est vidé : tout reste acquis
     const empty = checkAchievements(store, facts([]), 4000);

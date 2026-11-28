@@ -1,0 +1,9 @@
+# Configuration de l'outil en ligne de commande Supabase pour ce dépôt.
+# Seule l'Edge Function « turn-credentials » est utilisée (identifiants TURN temporaires) ;
+# le reste du projet Supabase (Realtime : presence et broadcast) ne demande aucune configuration ici.
+project_id = "boatbattle"
+
+[functions.turn-credentials]
+# L'appli n'a pas de compte utilisateur : elle appelle la fonction avec la seule clé publique.
+# La fonction contrôle elle-même l'origine et le débit (voir son en-tête).
+verify_jwt = false

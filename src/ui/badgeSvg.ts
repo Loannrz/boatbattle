@@ -29,6 +29,14 @@ export const GLYPHS: Record<Glyph, string> = {
   laser: ICONS.laser,
   wave: '<path d="M2 9q3-4 5 0t5 0t5 0t5 0M2 14q3-4 5 0t5 0t5 0t5 0M2 19q3-4 5 0t5 0t5 0t5 0"/>',
   mode: ICONS.board,
+  bolt: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>',
+  skull: '<path d="M6 12a6 6 0 1 1 12 0v3l-2 1v3H8v-3l-2-1z"/><path d="M9.5 12h.01M14.5 12h.01M11 17v2M13 17v2"/>',
+  gem: '<path d="M6 4h12l3 5-9 11L3 9z"/><path d="M3 9h18M9 4l-1 5 4 11M15 4l1 5-4 11"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  sail: '<path d="M12 3v15M12 4l7 12h-7M12 8L6 16h6M4 20h16"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
 };
 
 interface Palette {

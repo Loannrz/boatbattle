@@ -120,6 +120,9 @@ svg.board:focus-visible {
 
 .scroll {
   flex: 1;
+  /* Contient les éléments en position absolue (ex. .sr-only) : sinon leur bloc conteneur est la page,
+     ils échappent au défilement du panneau et rendent le document défilable. */
+  position: relative;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding: 12px 12px 28px;
@@ -454,7 +457,7 @@ svg.board:focus-visible {
   margin: 0;
 }
 
-/* ============ Connexion ============ */
+/* ============ Étapes et choix en segments ============ */
 .step {
   padding: 14px;
   display: flex;
@@ -470,79 +473,8 @@ svg.board:focus-visible {
   align-items: center;
   gap: 10px;
 }
-.step-num {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  border: 1.5px solid var(--graphite);
-  display: inline-grid;
-  place-items: center;
-  font-size: 0.9rem;
-}
 .step p {
   margin: 0;
-}
-.qr {
-  background: #fff;
-  border-radius: var(--radius-sm);
-  padding: 8px;
-  width: min(100%, 300px);
-  margin: 0 auto;
-  box-shadow: var(--shadow-sm);
-}
-.qr svg {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-.raw-code summary {
-  cursor: pointer;
-  color: var(--accent);
-  font-size: 0.88rem;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-}
-.raw-code code {
-  display: block;
-  word-break: break-all;
-  font-size: 0.75rem;
-  background: var(--paper-2);
-  padding: 8px;
-  border-radius: 6px;
-  -webkit-user-select: all;
-  user-select: all;
-}
-.code-input {
-  resize: vertical;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 14px;
-}
-.code-reader,
-.code-output {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.scanner {
-  position: relative;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: #111;
-  aspect-ratio: 4 / 3;
-}
-.scanner-video {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.scanner-frame {
-  position: absolute;
-  inset: 15%;
-  border: 2px solid #fff;
-  border-radius: 8px;
-  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35);
 }
 .segmented {
   display: flex;
@@ -567,41 +499,6 @@ svg.board:focus-visible {
   color: var(--accent);
   box-shadow: var(--shadow-sm);
 }
-.connect-status {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  background: var(--paper);
-  border: 1px solid var(--line);
-  font-size: 0.95rem;
-}
-.connect-status:empty {
-  display: none;
-}
-.status-ok {
-  border-color: var(--ok);
-  color: var(--ok);
-}
-.status-warn {
-  border-color: var(--warn);
-}
-.status-error {
-  border-color: var(--danger);
-  color: var(--danger);
-}
-.tips {
-  font-size: 0.85rem;
-  color: var(--muted);
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
-}
-.tips ul {
-  margin: 6px 0 0;
-  padding-left: 18px;
-}
-
 /* ============ Plateau ============ */
 .board-wrap {
   width: 100%;

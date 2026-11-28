@@ -16,7 +16,7 @@
 }
 
 /* ---------- Transitions d'écran ---------- */
-.screen:is(.settings, .history, .connect, .tuto, .profile, .achievements, .avatar-editor, .puzzle) {
+.screen:is(.settings, .history, .tuto, .profile, .achievements, .avatar-editor, .puzzle) {
   animation: screen-in 260ms var(--ease-out) backwards;
 }
 @keyframes screen-in {

@@ -5,7 +5,8 @@
  *
  * Sur un lien circulent des textes JSON :
  *  - à l'arrivée d'un invité : { t:'hello', me, gameId, name } puis la réponse de l'hôte
- *    { t:'welcome', you } ou { t:'reject', reason } ;
+ *    { t:'welcome', you, token, rk? } ou { t:'reject', reason } (`rk` : clé secrète de reprise de la place,
+ *    pour une partie publiée en ligne) ; plus tard { t:'bye', reason } si l'hôte retire l'invité ;
  *  - ensuite des enveloppes { t:'env', to, msg } (invité → hôte) et { t:'env', from, msg }
  *    (hôte → invité). L'hôte, seul à connaître le lien d'origine, fixe `from` : un invité ne
  *    peut pas se faire passer pour un autre. L'hôte voit passer les messages qu'il relaie
@@ -52,7 +53,7 @@ export interface HelloInfo {
   token?: string | null;
 }
 
-export type Admit = (hello: HelloInfo) => { ok: true; index: PlayerIndex; token: string } | { ok: false; reason: string };
+export type Admit = (hello: HelloInfo) => { ok: true; index: PlayerIndex; token: string; rk?: string } | { ok: false; reason: string };
 
 /** Un lien qui n'a rien dit au bout de ce délai est fermé. */
 const HELLO_TIMEOUT_MS = 30_000;
@@ -162,7 +163,7 @@ export class HubHost implements Transport {
       }
     };
     const wasConnected = this.connected && this.links.size > 1;
-    link.sendRaw(JSON.stringify({ t: 'welcome', you: idx, token: verdict.token }));
+    link.sendRaw(JSON.stringify(verdict.rk ? { t: 'welcome', you: idx, token: verdict.token, rk: verdict.rk } : { t: 'welcome', you: idx, token: verdict.token }));
     this.onAdmitted?.(idx);
     if (!wasConnected) this.onStatus?.(true);
     this.onPeer?.(idx, true);
@@ -228,7 +229,21 @@ export class HubHost implements Transport {
     this.onPeer?.(peer, false);
   }
 
+  /** Retire un invité connecté : il est prévenu (`bye`), puis son lien est fermé. */
+  kick(peer: PlayerIndex, reason: string): void {
+    const l = this.links.get(peer);
+    if (!l) return;
+    this.links.delete(peer);
+    l.onMessage = null;
+    l.onStatus = null;
+    l.sendRaw(JSON.stringify({ t: 'bye', reason: reason.slice(0, 200) }));
+    setTimeout(() => l.close(), 300); // le message part, puis le lien est fermé
+    this.onPeer?.(peer, false);
+  }
+
   close(): void {
+    for (const t of this.helloTimers.values()) clearTimeout(t);
+    this.helloTimers.clear();
     for (const l of this.links.values()) {
       l.onMessage = null;
       l.onStatus = null;
@@ -246,9 +261,11 @@ export class HubGuest implements Transport {
   onMessage: ((msg: unknown, from: PlayerIndex) => void) | null = null;
   onStatus: ((connected: boolean) => void) | null = null;
   onPeer: ((peer: PlayerIndex, up: boolean) => void) | null = null;
-  /** Place et jeton attribués par l'hôte (avant `onStatus(true)`). */
-  onWelcome: ((you: PlayerIndex, token: string) => void) | null = null;
+  /** Place et jeton attribués par l'hôte (avant `onStatus(true)`) ; `rk` : clé secrète de reprise de la place, s'il y en a une. */
+  onWelcome: ((you: PlayerIndex, token: string, rk?: string) => void) | null = null;
   onReject: ((reason: string) => void) | null = null;
+  /** L'hôte m'a retiré de la partie (après l'accueil). */
+  onKicked: ((reason: string) => void) | null = null;
   /** Message impossible à envoyer (trop gros, canal fermé). */
   onSendFailed: ((to: PlayerIndex | 'all') => void) | null = null;
 
@@ -287,12 +304,23 @@ export class HubGuest implements Transport {
       if (m.t === 'welcome' && isPlayer(m.you) && m.you !== 0 && typeof m.token === 'string' && m.token.length > 0 && m.token.length <= 64) {
         this.welcomed = true;
         this.hello = { ...this.hello, me: m.you, token: m.token };
-        this.onWelcome?.(m.you, m.token);
+        this.onWelcome?.(m.you, m.token, typeof m.rk === 'string' && m.rk.length <= 64 ? m.rk : undefined);
         this.onStatus?.(true);
       } else if (m.t === 'reject') {
         this.onReject?.(typeof m.reason === 'string' ? m.reason.slice(0, 200) : 'Connexion refusée par l’hôte.');
         this.link.close();
       }
+      return;
+    }
+    if (m.t === 'bye') {
+      // Retiré par l'hôte : le lien se ferme, et on ne tentera pas de revenir.
+      const reason = typeof m.reason === 'string' ? m.reason.slice(0, 200) : '';
+      this.link.onMessage = null;
+      this.link.onStatus = null;
+      this.link.close();
+      this.welcomed = false;
+      this.onKicked?.(reason);
+      this.onStatus?.(false);
       return;
     }
     // `from` est fixé par l'hôte ; la session ignore d'elle-même ce qui viendrait de sa propre place.

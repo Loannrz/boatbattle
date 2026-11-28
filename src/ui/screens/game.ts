@@ -398,7 +398,8 @@ export function topBar(app: App, ctx: GameCtx, session: PlayerSession): HTMLElem
   else if (session.amEliminated) status = 'Éliminé · tu regardes';
   else status = session.isMyTurn ? 'À toi de jouer' : `Au tour de ${session.nameOf(session.attackerOf(st.log.length) ?? session.opp)}`;
   const online = ctx.mode === 'online';
-  const connected = session.connected;
+  // Hôte seul dans son salon : personne à qui être relié, ce n'est pas une coupure.
+  const connected = session.connected || (st.me === 0 && st.players.length < 2);
   const players = Array.from({ length: Math.max(st.players.length, 1) }, (_, i) => i as PlayerIndex);
   return h(
     'header',
@@ -417,7 +418,7 @@ export function topBar(app: App, ctx: GameCtx, session: PlayerSession): HTMLElem
           {
             class: `icon-btn conn ${connected ? 'conn-ok' : 'conn-off'}`,
             'aria-label': connected ? 'Connecté' : 'Hors ligne : reconnecter',
-            onclick: () => (connected ? toast(st.me === 0 ? 'Connecté aux invités' : 'Connecté à l’hôte', 'ok') : app.reconnect()),
+            onclick: () => (connected ? toast(st.me !== 0 ? 'Connecté à l’hôte' : st.players.length < 2 ? 'En attente de joueurs' : 'Connecté aux joueurs', 'ok') : app.reconnect()),
           },
           icon(connected ? ICONS.wifi : ICONS.wifiOff),
         )
@@ -476,12 +477,16 @@ export function offlineBanner(app: App, ctx: GameCtx, session: PlayerSession): H
   if (ctx.mode !== 'online') return null;
   const st = session.state;
   if (!session.connected) {
-    return h(
-      'div',
-      { class: 'banner banner-warn', role: 'alert' },
-      h('span', null, st.me === 0 ? 'Aucun invité connecté.' : 'Connexion perdue avec l’hôte.'),
-      h('button', { class: 'btn btn-sm btn-primary', onclick: () => app.reconnect() }, 'Reconnecter'),
-    );
+    // Hôte : les joueurs reviennent d'eux-mêmes par leur canal de reprise. Invité : la reprise est automatique.
+    if (st.me === 0) return st.players.length > 1 ? h('div', { class: 'banner banner-warn', role: 'status' }, h('span', null, 'Aucun joueur connecté. Ils reviennent tout seuls dès qu’ils retrouvent du réseau : garde l’appli ouverte.')) : null;
+    const state = app.reconnectState(session);
+    const text =
+      state === 'absent'
+        ? 'L’hôte n’est plus là. La partie reprendra dès qu’il rouvre l’appli.'
+        : state === 'refused'
+          ? 'Reprise impossible : l’hôte a refusé la connexion.'
+          : 'Connexion perdue avec l’hôte. Reconnexion en cours…';
+    return h('div', { class: 'banner banner-warn', role: 'alert' }, h('span', null, text), h('button', { class: 'btn btn-sm btn-primary', onclick: () => app.reconnect() }, 'Réessayer'));
   }
   const offline = session.opponents.filter((i) => !session.isOnline(i) && session.isAlive(i));
   if (!offline.length) return null;
@@ -489,8 +494,7 @@ export function offlineBanner(app: App, ctx: GameCtx, session: PlayerSession): H
   return h(
     'div',
     { class: 'banner banner-info', role: 'status' },
-    h('span', null, `${names} ${offline.length > 1 ? 'sont hors ligne' : 'est hors ligne'}.`),
-    st.me === 0 ? h('button', { class: 'btn btn-sm btn-secondary', onclick: () => app.reconnect() }, 'Code de reconnexion') : null,
+    h('span', null, `${names} ${offline.length > 1 ? 'sont hors ligne' : 'est hors ligne'}. ${offline.length > 1 ? 'Ils reviendront' : 'Il reviendra'} tout seul${offline.length > 1 ? 's' : ''} dès que possible.`),
   );
 }
 
@@ -540,83 +544,6 @@ async function proposeOtherSet(session: PlayerSession): Promise<void> {
   ]);
   const set = sets.find((s) => s.id === chosen);
   if (v === 'ok' && set) session.startNewGame(set);
-}
-
-// ---------- salon ----------
-
-export function renderLobby(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
-  const st = session.state;
-  const host = st.me === 0;
-  const players = st.players.map((_, i) => i as PlayerIndex);
-  const canLaunch = host && st.players.length >= 2 && session.opponents.every((i) => session.isOnline(i));
-  const list = h(
-    'ul',
-    { class: 'lobby-list' },
-    ...players.map((i) => {
-      const online = session.isOnline(i);
-      return h(
-        'li',
-        { class: online ? '' : 'is-off' },
-        playerChip(session, i),
-        h('span', { class: 'grow' }),
-        i === 0 ? h('span', { class: 'tag tag-muted' }, 'hôte') : null,
-        i !== 0 ? h('span', { class: `tag ${online ? 'tag-ok' : 'tag-bad'}` }, online ? 'connecté' : 'hors ligne') : null,
-        host && i !== 0 && !online
-          ? h(
-              'button',
-              {
-                class: 'btn btn-ghost btn-sm danger-text',
-                onclick: async () => {
-                  if (await confirmBox('Retirer ce joueur ?', `${session.nameOf(i)} sera retiré du salon. Les joueurs suivants avancent d’une place.`, 'Retirer', true)) session.removeSlot(i);
-                },
-              },
-              'Retirer',
-            )
-          : null,
-      );
-    }),
-  );
-  const free = 4 - st.players.length;
-  return h(
-    'div',
-    { class: 'screen game' },
-    topBar(app, ctx, session),
-    offlineBanner(app, ctx, session),
-    h(
-      'main',
-      { class: 'scroll' },
-      h('h2', { class: 'screen-title' }, 'Salon', h('span', { class: 'count' }, `${st.players.length}/4 joueurs`)),
-      h('p', { class: 'muted small' }, host ? 'Invite jusqu’à 3 joueurs : un code par joueur. Lance la partie quand tout le monde est là (2 joueurs au moins). Chacun joue pour soi.' : `En attente que ${session.nameOf(0)} lance la partie. Chacun joue pour soi : le dernier à flot gagne.`),
-      list,
-      host
-        ? h(
-            'div',
-            { class: 'btn-row' },
-            h('button', { class: 'btn btn-secondary', disabled: free <= 0, onclick: () => app.invite() }, icon(ICONS.plus), free > 0 ? 'Inviter un joueur' : 'Complet'),
-          )
-        : h('div', { class: 'waiting' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), h('p', null, 'L’hôte peut encore inviter d’autres joueurs…')),
-      modeCard(session),
-      h('p', { class: 'muted small' }, `Jeu de pièces : ${st.pieceSet?.name ?? st.proposedSet?.name ?? '…'}${st.pieceSet || st.proposedSet ? ` · ${gridSizeLabel((st.pieceSet ?? st.proposedSet)!).toLowerCase()}` : ''}${st.spellCfg.enabled ? ' · sorts activés' : ''}${st.turnLimit ? ` · chrono ${turnLimitLabel(st.turnLimit)} par tour` : ''}.`),
-    ),
-    host
-      ? h(
-          'footer',
-          { class: 'actionbar' },
-          h(
-            'button',
-            {
-              class: 'btn btn-primary btn-lg',
-              disabled: !canLaunch,
-              onclick: () => {
-                if (!session.launch()) toast('Il faut au moins 2 joueurs, tous connectés.', 'warn');
-              },
-            },
-            icon(ICONS.play),
-            st.players.length < 2 ? 'En attente d’un joueur…' : canLaunch ? `Lancer la partie à ${st.players.length}` : 'Un joueur est hors ligne',
-          ),
-        )
-      : null,
-  );
 }
 
 // ---------- acceptation du jeu (invité) ----------
@@ -1399,7 +1326,10 @@ export function renderOver(app: App, ctx: GameCtx, session: PlayerSession): HTML
       board.root,
       ctx.sandbox ? null : h('button', { class: 'btn btn-secondary', onclick: () => app.reviewCurrent() }, icon(ICONS.eye), 'Revoir la partie'),
       handicapRematchButton(app, ctx, session, hostHere),
-      ctx.mode === 'online' && hostHere && multi
+      ctx.mode === 'online' && hostHere && session.opponents.some((i) => !session.isOnline(i))
+        ? h('button', { class: 'btn btn-secondary', onclick: () => app.republish() }, icon(ICONS.rotate), `Republier : ${session.opponents.filter((i) => !session.isOnline(i)).map((i) => session.nameOf(i)).join(', ')} ${session.opponents.filter((i) => !session.isOnline(i)).length > 1 ? 'sont partis' : 'est parti'}, remettre la place libre`)
+        : null,
+      ctx.mode === 'online' && hostHere
         ? h('button', { class: 'btn btn-ghost', onclick: () => app.rematch(true) }, icon(ICONS.users), 'Revanche en changeant les joueurs (retour au salon)')
         : null,
       ctx.mode === 'online' && !hostHere ? h('p', { class: 'muted small center' }, `Seul ${session.nameOf(0)} (l’hôte) peut lancer la revanche. Reste connecté.`) : null,
@@ -1415,8 +1345,7 @@ export function renderOver(app: App, ctx: GameCtx, session: PlayerSession): HTML
           disabled: !hostHere,
           onclick: () => {
             if (ctx.mode === 'online' && !session.connected) {
-              toast('Reconnecte-toi d’abord pour lancer la revanche.', 'warn');
-              app.reconnect();
+              toast('Aucun joueur n’est connecté : attends leur retour, ou republie la partie.', 'warn', 5000);
               return;
             }
             app.rematch();

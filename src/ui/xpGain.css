@@ -1,0 +1,70 @@
+/* Expérience gagnée sur l'écran de fin du puzzle du jour. */
+.xp-gain {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+.xp-gain-total {
+  font-family: var(--serif);
+  font-size: 1.6rem;
+  text-align: center;
+  animation: xp-rise 600ms cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+.xp-gain-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+.xp-gain-lines li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  animation: xp-rise 420ms ease both;
+  animation-delay: calc(240ms + var(--i, 0) * 140ms);
+}
+.xp-gain-lines b {
+  font-variant-numeric: tabular-nums;
+}
+.xp-gain-level {
+  display: grid;
+  gap: 4px;
+}
+.xp-gain-bar {
+  height: 10px;
+  background: var(--paper-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.xp-gain-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  animation: xp-fill 900ms var(--ease, ease) 400ms both;
+}
+@keyframes xp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes xp-fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xp-gain-total,
+  .xp-gain-lines li,
+  .xp-gain-bar span {
+    animation: none;
+  }
+}

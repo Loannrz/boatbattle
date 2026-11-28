@@ -19,6 +19,7 @@ import { store } from './storage';
 const SHOW_MS = 4400;
 const rewardText = (s: AchievementState): string => {
   const r = s.def.reward;
+  if (!r) return '';
   const kind = r.kind === 'frame' ? 'Cadre' : r.kind === 'banner' ? 'Bannière' : 'Titre';
   return `${kind} débloqué : ${cosmeticName(r.kind, r.id)}`;
 };
@@ -53,7 +54,7 @@ function next(): void {
       { class: 'ach-toast-text' },
       h('small', null, `Succès débloqué (${RARITY_LABEL[s.def.rarity].toLowerCase()})`),
       h('strong', null, s.def.name),
-      h('span', { class: 'ach-toast-reward' }, rewardText(s)),
+      rewardText(s) ? h('span', { class: 'ach-toast-reward' }, rewardText(s)) : null,
     ),
   );
   ensureHost().replaceChildren(card);

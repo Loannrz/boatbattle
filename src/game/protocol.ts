@@ -39,8 +39,9 @@ export type { PlayerIndex };
  * 7 : Renvoi (résultat public `reflected: true` d'un tir, message privé `reflect` du tireur au lanceur).
  * 8 : revanche avec désavantage (champ `hc` des messages `newgame` et `sync` de l'hôte).
  * 9 : profils publics échangés dans le salon (message `profile`, pour l'écran de combat au lancement).
+ * 10 : parties publiées en ligne (message `room` de l'hôte : places, nom, compte à rebours ; clé de reprise `rk` dans l'accueil du hub, message de hub `bye`).
  */
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 /** Tempête : nombre maximum de pièces déplacées (dans l'empreinte : changer la valeur change les règles). */
 export const SHUFFLE_MAX = 3;
@@ -204,6 +205,12 @@ export type Message =
   | { t: 'roster'; players: string[]; launched: boolean }
   /** Hôte : qui est connecté en ce moment. */
   | { t: 'presence'; online: boolean[] }
+  /**
+   * Hôte, partie publiée en ligne : nombre de joueurs au total (2 à 4), nom de la partie, publique ou privée,
+   * et compte à rebours du lancement (`cd` : millisecondes restantes, null = aucun). Affichage seulement :
+   * c'est toujours `roster.launched` qui lance la partie.
+   */
+  | { t: 'room'; seats: number; name: string; pub: boolean; cd: number | null }
   /** Joueur actif : son chrono est en pause (coup envoyé en attente du résultat) ou repart. Affichage seulement. */
   | { t: 'pause'; n: number; on: boolean }
   /** Réaction émoji (éphémère, hors journal) : index dans EMOTES, jamais du texte. Relayée par l'hôte. */
@@ -456,6 +463,9 @@ export function parseMessage(raw: unknown, size: number = DEFAULT_GRID_SIZE): Me
     case 'presence':
       if (!Array.isArray(m.online) || m.online.length > MAX_PLAYERS || !m.online.every((x) => typeof x === 'boolean')) return null;
       return { t: 'presence', online: m.online as boolean[] };
+    case 'room':
+      if (!isInt(m.seats, 2, MAX_PLAYERS) || typeof m.name !== 'string' || m.name.length > 100 || typeof m.pub !== 'boolean' || !(m.cd === null || isInt(m.cd, 0, 10_000))) return null;
+      return { t: 'room', seats: m.seats, name: cleanName(m.name), pub: m.pub, cd: m.cd };
     case 'pause':
       return isInt(m.n, 0, MAX_TURNS) && typeof m.on === 'boolean' ? { t: 'pause', n: m.n, on: m.on } : null;
     case 'emote':

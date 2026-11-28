@@ -3,8 +3,8 @@
  * Module pur (stockage injecté). Sert à l'écran Profil, à l'accueil et à la notification de fin de partie.
  */
 
-import { checkAchievements, unlockedRewards, type AchievementState, type Facts } from './achievements';
-import { syncCareerFull, type GameSummary } from './career';
+import { checkAchievements, gatherFacts, unlockedRewards, type AchievementState, type Facts } from './achievements';
+import type { GameSummary } from './career';
 import { DEFAULT_BANNER, DEFAULT_FRAME, DEFAULT_TITLE, FRAMES, BANNERS, TITLES } from './cosmetics';
 import { computeStats, favoriteMode, favoriteShape, friendRecords, rivalOf, type FavoriteMode, type FavoriteShape, type FriendRecord, type PlayerStats } from './playerStats';
 import { buildPublicProfile, enforceUnlocked, loadProfile, type Profile, type PublicProfile, type Unlocked } from './profile';
@@ -45,9 +45,10 @@ function unlockedSets(states: readonly AchievementState[]): Unlocked {
  * cosmétiques débloqués ; s'il a dû être corrigé, il est renvoyé corrigé (l'appelant peut le réenregistrer).
  */
 export function loadProfileView(store: KeyValueStore, facts?: Facts): ProfileView {
-  const games = facts ? [...facts.games] : syncCareerFull(store).games;
-  const archive = facts ? facts.archive : syncCareerFull(store).archive;
-  const { states, newly } = checkAchievements(store, facts);
+  const all = facts ?? gatherFacts(store);
+  const games = [...all.games];
+  const archive = all.archive;
+  const { states, newly } = checkAchievements(store, all);
   const unlocked = unlockedSets(states);
   const profile = enforceUnlocked(loadProfile(store), unlocked, FREE);
   const stats = computeStats(games, archive);
@@ -59,7 +60,7 @@ export function loadProfileView(store: KeyValueStore, facts?: Facts): ProfileVie
     newly,
     unlocked,
     stats,
-    level: levelInfo(totalXp(games, archive)),
+    level: levelInfo(totalXp(games, archive, all.puzzle)),
     shape: favoriteShape(games, archive),
     mode: favoriteMode(games, archive),
     friends,

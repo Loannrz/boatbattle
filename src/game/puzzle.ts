@@ -79,6 +79,18 @@ export function shiftDay(key: string, delta: number): string {
   return dateKey(new Date(y, m - 1, d + delta));
 }
 
+/** Tolérance après minuit : un puzzle du jour d'hier, fini avant cette heure, compte encore (en heures). */
+export const MIDNIGHT_GRACE_HOURS = 2;
+
+/**
+ * Le puzzle de `date` compte-t-il pour la série (« le jour même ») si on le résout à l'instant `now` ?
+ * Oui le jour même, et jusqu'à 2 h après minuit pour un puzzle commencé la veille.
+ * Tout est local au téléphone : changer l'horloge de l'appareil permet donc de tricher.
+ */
+export function countsForDay(date: string, now: Date = new Date()): boolean {
+  return dateKey(now) === date || dateKey(new Date(now.getTime() - MIDNIGHT_GRACE_HOURS * 3_600_000)) === date;
+}
+
 /** « 18/11/2026 » */
 export function displayDate(key: string): string {
   const [y, m, d] = key.split('-');

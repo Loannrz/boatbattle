@@ -35,7 +35,7 @@ export function peekPublicProfile(store: KeyValueStore, name: string): PublicPro
       FREE,
     );
     const stats = computeStats(facts.games, facts.archive);
-    return buildPublicProfile(profile, name, levelInfo(totalXp(facts.games, facts.archive)).level, stats.wins, stats.losses);
+    return buildPublicProfile(profile, name, levelInfo(totalXp(facts.games, facts.archive, facts.puzzle)).level, stats.wins, stats.losses);
   } catch {
     return defaultPublicProfile(name);
   }

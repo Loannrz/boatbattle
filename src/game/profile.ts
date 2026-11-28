@@ -11,10 +11,12 @@
 
 import { MAX_CAREER, cleanArchive, cleanSummary, loadCareer, mergeCareer, resetCareerMemo, saveCareer, type Archive, type GameSummary } from './career';
 import { avatarFromCode, avatarToCode, parseAvatar, sanitizeAvatar, DEFAULT_AVATAR, type Avatar } from './avatar';
-import { ACH_VERSION, cleanAchMemory, evaluate, gatherFacts, isAchievementId, loadAchMemory, mergeAchMemory, saveAchMemory, type AchMemory } from './achievements';
+import { ACH_CATALOG, ACH_VERSION, cleanAchMemory, evaluate, gatherFacts, isAchievementId, loadAchMemory, mergeAchMemory, saveAchMemory, type AchMemory } from './achievements';
 import {
   DEFAULT_ACCENT, DEFAULT_BANNER, DEFAULT_FRAME, DEFAULT_TITLE, isAccent, isCosmeticId, type CosmeticKind,
 } from './cosmetics';
+import { cleanPuzzleExport, exportPuzzle, loadPuzzleSave, mergePuzzleResults, type PuzzleExportDay } from './puzzleStore';
+import { dateKey } from './puzzle';
 import type { KeyValueStore } from './session';
 
 export const PROFILE_KEY = 'bb.profile';
@@ -276,6 +278,8 @@ export interface ProfileExport {
   career: GameSummary[];
   /** Cumul des parties plus anciennes que la carrière conservée. */
   archive: Archive;
+  /** Puzzles du jour résolus (facultatif : absent d'un ancien fichier) ; fusionnés par date, le meilleur est gardé. */
+  puzzle?: PuzzleExportDay[];
 }
 
 export function buildExport(store: KeyValueStore, name: string, now = Date.now()): ProfileExport {
@@ -288,11 +292,12 @@ export function buildExport(store: KeyValueStore, name: string, now = Date.now()
     achievements: loadAchMemory(store),
     career: loadCareer(store).games,
     archive: loadCareer(store).archive,
+    puzzle: exportPuzzle(loadPuzzleSave(store)),
   };
 }
 
 export function exportToJson(e: ProfileExport): string {
-  return JSON.stringify(e, null, 1);
+  return JSON.stringify(e);
 }
 
 export type ImportResult = { ok: true; data: ProfileExport } | { ok: false; error: string };
@@ -314,13 +319,14 @@ export function parseProfileImport(text: unknown): ImportResult {
   const r = x as Record<string, unknown>;
   if (r.kind !== EXPORT_KIND) return bad('Ce fichier n’est pas un profil Boatbattle.');
   if (r.v !== EXPORT_VERSION) return bad('Ce profil vient d’une autre version de l’appli et ne peut pas être lu.');
-  if (!hasKeys(r, ['achievements', 'archive', 'at', 'career', 'kind', 'name', 'profile', 'v'])) return bad('Le profil contient des champs inattendus.');
+  const baseKeys = ['achievements', 'archive', 'at', 'career', 'kind', 'name', 'profile', 'v'];
+  if (!hasKeys(r, baseKeys) && !hasKeys(r, [...baseKeys, 'puzzle'])) return bad('Le profil contient des champs inattendus.');
   if (typeof r.at !== 'number' || !Number.isFinite(r.at) || r.at < 0 || r.at > 8.64e15) return bad('La date du profil est invalide.');
   if (typeof r.name !== 'string' || r.name.length > MAX_NAME || CONTROL.test(r.name)) return bad('Le prénom du profil est invalide.');
   const profile = parseProfile(r.profile);
   if (!profile) return bad('Le profil (avatar, titre, cadre, couleur…) est invalide.');
   const ach = r.achievements;
-  if (!isObj(ach) || !hasKeys(ach, ['announced', 'seeded', 'unlocked', 'v']) || ach.v !== ACH_VERSION || !isObj(ach.unlocked) || typeof ach.seeded !== 'boolean' || !Array.isArray(ach.announced)) return bad('La liste des succès est invalide.');
+  if (!isObj(ach) || !(hasKeys(ach, ['announced', 'seeded', 'unlocked', 'v']) || hasKeys(ach, ['announced', 'cat', 'seeded', 'unlocked', 'v'])) || ach.v !== ACH_VERSION || !isObj(ach.unlocked) || typeof ach.seeded !== 'boolean' || !Array.isArray(ach.announced)) return bad('La liste des succès est invalide.');
   const memory = cleanAchMemory(ach);
   if (Object.keys(ach.unlocked).length !== Object.keys(memory.unlocked).length || memory.announced.length !== ach.announced.length) return bad('La liste des succès contient des valeurs inconnues.');
   const archive = cleanArchive(r.archive);
@@ -333,7 +339,13 @@ export function parseProfileImport(text: unknown): ImportResult {
     career.push(c);
   }
   if (new Set(career.map((g) => g.id)).size !== career.length) return bad('L’historique de carrière contient des doublons.');
-  return { ok: true, data: { kind: EXPORT_KIND, v: EXPORT_VERSION, at: r.at, name: r.name, profile, achievements: memory, career, archive } };
+  const data: ProfileExport = { kind: EXPORT_KIND, v: EXPORT_VERSION, at: r.at, name: r.name, profile, achievements: memory, career, archive };
+  if (r.puzzle !== undefined) {
+    const puzzle = cleanPuzzleExport(r.puzzle);
+    if (!puzzle) return bad('Les puzzles du jour du fichier sont invalides.');
+    data.puzzle = puzzle;
+  }
+  return { ok: true, data };
 }
 
 /**
@@ -351,12 +363,15 @@ export function applyImport(store: KeyValueStore, data: ProfileExport): { name: 
   const career = mergeCareer(base, local.games, data.career);
   saved = saveCareer(store, career.games, career.archive) && saved;
   resetCareerMemo();
+  // Puzzles du jour : fusionnés par date AVANT de réévaluer les succès (niveau et succès de puzzle en dépendent).
+  if (data.puzzle) saved = mergePuzzleResults(store, data.puzzle, dateKey()) && saved;
   const facts = { ...gatherFacts(store), games: career.games, archive: career.archive };
   const justified = new Set(evaluate(facts, {}).filter((s) => s.unlocked).map((s) => s.def.id));
   const imported = { ...data.achievements, unlocked: Object.fromEntries(Object.entries(data.achievements.unlocked).filter(([id]) => justified.has(id))) };
   const merged = mergeAchMemory(loadAchMemory(store), imported);
   merged.announced = [...new Set([...merged.announced.filter((id) => justified.has(id)), ...justified])];
   merged.seeded = true;
+  merged.cat = ACH_CATALOG;
   saved = saveAchMemory(store, merged) && saved;
   return { name: data.name, saved };
 }

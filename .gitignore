@@ -2,3 +2,9 @@ node_modules
 dist
 .DS_Store
 *.log
+# Clés locales (parties en ligne) : jamais dans le dépôt
+.env
+.env*.local
+# État local de l'outil Supabase
+supabase/.temp
+supabase/.branches

@@ -1,4 +1,3 @@
-import { gridSizeOf, setStats } from '../../engine';
 import { h, icon, modal } from '../dom';
 import { ICONS } from '../icons';
 import { activeSet } from '../library';
@@ -7,6 +6,7 @@ import { store } from '../storage';
 import { claimRuleText } from './game';
 import { tutorialBanner, tutorialEntry } from './tutorial';
 import { profileHomeBlock } from './profileHome';
+import { onlineHomeBlock } from './online';
 import type { App } from '../app';
 import '../polish.css';
 
@@ -33,7 +33,6 @@ export function renderHome(app: App): HTMLElement {
   const resume = app.savedGameSummary();
   const historyCount = loadHistory(store).games.length;
   const set = activeSet();
-  const stats = setStats(set);
   const nameInput = h('input', {
     id: 'name',
     class: 'input',
@@ -62,10 +61,8 @@ export function renderHome(app: App): HTMLElement {
     h('label', { class: 'field' }, h('span', null, 'Ton prénom'), nameInput),
     tutorialBanner(app),
     ...profileHomeBlock(app),
-    resume ? big('Reprendre la partie', resume, ICONS.play, () => app.resume(), 'primary') : null,
-    h('h2', { class: 'section-title' }, 'Plusieurs téléphones (2 à 4 joueurs)'),
-    big('Créer une partie', `Jusqu’à 4 joueurs · jeu « ${set.name} » (${stats.pieces} pièces, grille ${gridSizeOf(set)}×${gridSizeOf(set)})`, ICONS.link, () => app.startOnline('host'), resume ? 'secondary' : 'primary'),
-    big('Rejoindre une partie', 'Scanne ou colle le code reçu de l’hôte', ICONS.camera, () => app.startOnline('guest')),
+    resume ? big('Reprendre ma partie', resume, ICONS.play, () => app.resume(), 'primary') : null,
+    ...onlineHomeBlock(app, !resume),
     h('h2', { class: 'section-title' }, 'Un seul téléphone'),
     big('Se passer le téléphone', 'Deux joueurs, chacun son tour', ICONS.users, () => app.startLocal()),
     big('S’entraîner contre un robot', 'Le robot tire au hasard', ICONS.robot, () => app.startBot()),
@@ -79,7 +76,7 @@ export function renderHome(app: App): HTMLElement {
     h('h2', { class: 'section-title' }, 'Outils'),
     h('button', { class: 'btn btn-ghost', onclick: () => app.startSandbox() }, icon(ICONS.wand), 'Mode test · essayer les règles et les sorts'),
     h('button', { class: 'btn btn-ghost', onclick: () => modal('Règles du jeu', rulesContent(), [{ label: 'Compris', value: 'ok', kind: 'primary' }]) }, icon(ICONS.book), 'Règles du jeu'),
-    h('p', { class: 'footnote' }, 'Aucun compte, aucun serveur : les téléphones se parlent directement (chaque invité est relié à l’hôte, qui relaie). Le placement de tes pièces ne quitte jamais ton téléphone.'),
+    h('p', { class: 'footnote' }, 'Aucun compte. Un point de rencontre met les téléphones en relation, puis ils se parlent directement (chaque invité est relié à l’hôte, qui relaie). Le placement de tes pièces ne quitte jamais ton téléphone.'),
   );
 }
 

@@ -10,19 +10,26 @@
  */
 
 import { MODE_IDS } from '../engine';
+import { EXTRA_ACHIEVEMENTS, CATEGORIES, longestDayRun } from './achievementsExtra';
 import { syncCareerFull, type Archive, type GameSummary } from './career';
 import type { CosmeticKind } from './cosmetics';
 import { loadPuzzleSave } from './puzzleStore';
-import { shiftDay } from './puzzle';
 import type { KeyValueStore } from './session';
 import { loadProgress } from './tutorial';
-import { levelFromXp, totalXp } from './xp';
+import { gameXp, levelFromXp, puzzleXpByDay, totalXp, xpForLevel } from './xp';
+
+export { CATEGORIES, longestDayRun };
 
 export type Rarity = 'bronze' | 'argent' | 'or' | 'legendaire';
 export const RARITIES: readonly Rarity[] = ['bronze', 'argent', 'or', 'legendaire'];
 export const RARITY_LABEL: Record<Rarity, string> = { bronze: 'Bronze', argent: 'Argent', or: 'Or', legendaire: 'Légendaire' };
 
-export type Glyph = 'trophy' | 'flag' | 'users' | 'flame' | 'target' | 'eye' | 'fog' | 'star' | 'shield' | 'ghost' | 'robot' | 'wand' | 'book' | 'puzzle' | 'crown' | 'anchor' | 'laser' | 'wave' | 'mode';
+/** Génération du catalogue : 1 = les 34 premiers succès, 2 = les 100 suivants. */
+export const ACH_CATALOG = 2;
+
+export type CategoryId = 'parties' | 'series' | 'precision' | 'rapidite' | 'pieces' | 'sorts' | 'modes' | 'grilles' | 'joueurs' | 'puzzle' | 'niveau' | 'secrets';
+
+export type Glyph = 'bolt' | 'moon' | 'sun' | 'skull' | 'gem' | 'clock' | 'sail' | 'compass' | 'trophy' | 'flag' | 'users' | 'flame' | 'target' | 'eye' | 'fog' | 'star' | 'shield' | 'ghost' | 'robot' | 'wand' | 'book' | 'puzzle' | 'crown' | 'anchor' | 'laser' | 'wave' | 'mode';
 
 export interface PuzzleDay {
   date: string;
@@ -30,6 +37,9 @@ export interface PuzzleDay {
   counted: boolean;
   /** Déclarations fausses du puzzle. */
   wrong: number;
+  /** Score (tirs + déclarations fausses) et nombre de pièces, pour l'expérience. */
+  score?: number;
+  pieces?: number;
 }
 
 export interface Facts {
@@ -42,7 +52,8 @@ export interface Facts {
   tutorialDone: boolean;
 }
 
-export type Source = 'games' | 'puzzle' | 'tutorial';
+/** `xp` : l'expérience cumulée des parties ET du puzzle (les niveaux). */
+export type Source = 'games' | 'puzzle' | 'tutorial' | 'xp';
 
 export interface Reward {
   kind: CosmeticKind;
@@ -57,7 +68,13 @@ export interface AchievementDef {
   glyph: Glyph;
   target: number;
   source: Source;
-  reward: Reward;
+  /** Récompense (cadre, bannière ou titre) ; aucune pour une bonne partie des succès. */
+  reward: Reward | null;
+  cat: CategoryId;
+  /** Description masquée (« ??? ») tant que le succès n'est pas débloqué. */
+  secret?: boolean;
+  /** Génération du catalogue où le succès est apparu (absent : 1). */
+  since?: number;
   /** Progression (nombre croissant avec les données ; le succès est gagné à `target`). */
   progress(f: Facts): number;
 }
@@ -83,25 +100,21 @@ function modesWon(f: Facts): number {
   return s.size;
 }
 
-/** Plus longue suite de jours consécutifs parmi les puzzles joués le jour même. */
-export function longestDayRun(days: readonly PuzzleDay[]): number {
-  const set = new Set(days.filter((d) => d.counted).map((d) => d.date));
-  let best = 0;
-  for (const d of set) {
-    if (set.has(shiftDay(d, -1))) continue; // pas le début d'une série
-    let run = 1;
-    let next = shiftDay(d, 1);
-    while (set.has(next) && run < 100000) {
-      run++;
-      next = shiftDay(next, 1);
-    }
-    if (run > best) best = run;
-  }
-  return best;
-}
-
 const arc = (f: Facts): Archive | undefined => f.archive;
 const clean = (x: GameSummary) => x.won && x.bad === 0 && x.ok >= 1;
+
+/** Catégorie des 34 premiers succès (les 100 suivants portent la leur). */
+const LEGACY_CAT: Record<string, CategoryId> = {
+  'first-win': 'parties', 'wins-10': 'parties', 'wins-50': 'parties', 'wins-100': 'parties', 'wins-250': 'parties', 'games-10': 'parties', 'games-50': 'parties', 'games-100': 'parties',
+  'streak-3': 'series', 'streak-5': 'series', 'streak-10': 'series',
+  'clean-win': 'precision', 'clean-5': 'precision', 'claims-25': 'precision', 'claims-100': 'precision',
+  'fog-win': 'modes', 'all-modes': 'modes',
+  'win-3p': 'joueurs', 'win-4p': 'joueurs', 'bot-win': 'joueurs', 'bot-10': 'joueurs',
+  armored: 'pieces', ghost: 'pieces', 'last-piece': 'pieces', 'sunk-100': 'pieces',
+  'spells-10': 'sorts', 'spells-50': 'sorts',
+  'level-10': 'niveau', 'level-20': 'niveau',
+  tuto: 'puzzle', 'puzzle-1': 'puzzle', 'puzzle-3': 'puzzle', 'puzzle-7': 'puzzle', 'puzzle-perfect': 'puzzle',
+};
 
 const A = (
   id: string,
@@ -113,9 +126,9 @@ const A = (
   source: Source,
   reward: Reward,
   progress: (f: Facts) => number,
-): AchievementDef => ({ id, name, desc, rarity, glyph, target, source, reward, progress });
+): AchievementDef => ({ id, name, desc, rarity, glyph, target, source, reward, progress, cat: LEGACY_CAT[id] ?? 'parties' });
 
-export const ACHIEVEMENTS: readonly AchievementDef[] = [
+const LEGACY: readonly AchievementDef[] = [
   A('first-win', 'Première victoire', 'Gagne ta première partie.', 'bronze', 'flag', 1, 'games', { kind: 'title', id: 'moussaillon' }, (f) => count(f.games, (x) => x.won) + (arc(f)?.wins ?? 0)),
   A('wins-10', 'Dix victoires', 'Gagne 10 parties.', 'bronze', 'trophy', 10, 'games', { kind: 'frame', id: 'bronze' }, (f) => count(f.games, (x) => x.won) + (arc(f)?.wins ?? 0)),
   A('wins-50', 'Cinquante victoires', 'Gagne 50 parties.', 'argent', 'trophy', 50, 'games', { kind: 'frame', id: 'argent' }, (f) => count(f.games, (x) => x.won) + (arc(f)?.wins ?? 0)),
@@ -143,14 +156,17 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   A('spells-10', 'Apprenti sorcier', 'Lance 10 sorts.', 'bronze', 'wand', 10, 'games', { kind: 'title', id: 'apprenti' }, (f) => sum(f.games, (x) => x.spells) + (arc(f)?.spells ?? 0)),
   A('spells-50', 'Maître des sorts', 'Lance 50 sorts.', 'argent', 'wand', 50, 'games', { kind: 'frame', id: 'brume' }, (f) => sum(f.games, (x) => x.spells) + (arc(f)?.spells ?? 0)),
   A('sunk-100', 'Fléau des flottes', 'Coule 100 pièces.', 'argent', 'anchor', 100, 'games', { kind: 'title', id: 'fleau' }, (f) => sum(f.games, (x) => x.sunk.length) + (arc(f)?.sunk ?? 0)),
-  A('level-10', 'Niveau 10', 'Atteins le niveau 10.', 'or', 'star', 10, 'games', { kind: 'banner', id: 'or' }, (f) => levelFromXp(totalXp(f.games, f.archive))),
-  A('level-20', 'Niveau 20', 'Atteins le niveau 20.', 'legendaire', 'crown', 20, 'games', { kind: 'frame', id: 'legende' }, (f) => levelFromXp(totalXp(f.games, f.archive))),
+  { ...A('level-10', 'Niveau 10', 'Atteins le niveau 10.', 'or', 'star', 10, 'xp', { kind: 'banner', id: 'or' }, (f) => levelFromXp(totalXp(f.games, f.archive, f.puzzle))), since: 2 }, // depuis le puzzle, l'XP monte aussi hors parties : amorçage silencieux
+  { ...A('level-20', 'Niveau 20', 'Atteins le niveau 20.', 'legendaire', 'crown', 20, 'xp', { kind: 'frame', id: 'legende' }, (f) => levelFromXp(totalXp(f.games, f.archive, f.puzzle))), since: 2 },
   A('tuto', 'Élève appliqué', 'Termine le tutoriel.', 'bronze', 'book', 1, 'tutorial', { kind: 'title', id: 'eleve' }, (f) => (f.tutorialDone ? 1 : 0)),
   A('puzzle-1', 'Premier casse-tête', 'Résous un puzzle du jour.', 'bronze', 'puzzle', 1, 'puzzle', { kind: 'title', id: 'espritvif' }, (f) => f.puzzle.length),
   A('puzzle-3', 'Trois jours de suite', 'Résous le puzzle du jour 3 jours de suite, le jour même.', 'argent', 'puzzle', 3, 'puzzle', { kind: 'banner', id: 'aurore' }, (f) => longestDayRun(f.puzzle)),
   A('puzzle-7', 'Une semaine d’énigmes', 'Résous le puzzle du jour 7 jours de suite, le jour même.', 'or', 'puzzle', 7, 'puzzle', { kind: 'frame', id: 'vagues' }, (f) => longestDayRun(f.puzzle)),
   A('puzzle-perfect', 'Puzzle sans faute', 'Résous un puzzle du jour sans aucune déclaration fausse.', 'argent', 'puzzle', 1, 'puzzle', { kind: 'title', id: 'sansfaute' }, (f) => count0(f.puzzle)),
 ];
+
+/** Les 134 succès : les 34 d'origine, puis les 100 supplémentaires. */
+export const ACHIEVEMENTS: readonly AchievementDef[] = [...LEGACY, ...EXTRA_ACHIEVEMENTS];
 
 function count0(p: readonly PuzzleDay[]): number {
   return p.reduce((n, d) => n + (d.wrong === 0 ? 1 : 0), 0);
@@ -161,7 +177,7 @@ export const isAchievementId = (id: unknown): id is string => typeof id === 'str
 
 /** Succès qui débloque un cosmétique (null pour un cosmétique gratuit). */
 export function unlockerOf(kind: CosmeticKind, id: string): AchievementDef | null {
-  return ACHIEVEMENTS.find((a) => a.reward.kind === kind && a.reward.id === id) ?? null;
+  return ACHIEVEMENTS.find((a) => a.reward?.kind === kind && a.reward.id === id) ?? null;
 }
 
 // ---------- calcul ----------
@@ -183,7 +199,7 @@ function dayMs(date: string): number {
 
 /** Plus petit nombre d'éléments pour lequel la progression atteint la cible (null si jamais). */
 function firstReaching(def: AchievementDef, f: Facts, len: number, withPrefix: (n: number) => Facts): number | null {
-  if (def.progress(f) < def.target) return null;
+  if (len <= 0 || def.progress(f) < def.target) return null;
   let lo = 1;
   let hi = len;
   while (lo < hi) {
@@ -192,6 +208,27 @@ function firstReaching(def: AchievementDef, f: Facts, len: number, withPrefix: (
     else lo = mid + 1;
   }
   return lo;
+}
+
+/**
+ * Moment (ms) où l'expérience cumulée (agrégat, parties, puzzles du jour) franchit le niveau `level`, ou null si
+ * elle ne le franchit pas (ou si les données ne permettent pas de le dire). L'agrégat compte à sa dernière date.
+ */
+export function levelReachedAt(f: Facts, level: number): number | null {
+  const need = xpForLevel(level);
+  let acc = 0;
+  const events: { t: number; xp: number }[] = [];
+  if (f.archive && f.archive.games > 0) events.push({ t: f.archive.t, xp: f.archive.xp });
+  for (const g of f.games) events.push({ t: g.t, xp: gameXp(g) });
+  for (const d of puzzleXpByDay(f.puzzle)) events.push({ t: dayMs(d.date), xp: d.xp });
+  if (need <= 0) return events.length ? Math.min(...events.map((e) => e.t)) : null;
+  // tri stable : à date égale, l'ordre d'insertion (agrégat, parties, puzzles)
+  events.sort((a, b) => a.t - b.t);
+  for (const e of events) {
+    acc += e.xp;
+    if (acc >= need) return e.t;
+  }
+  return null;
 }
 
 /** État de chaque succès. `stored` : dates déjà mémorisées (ms) ; `now` sert aux déblocages sans date calculable. */
@@ -209,10 +246,12 @@ export function evaluate(f: Facts, stored: Readonly<Record<string, number>> = {}
       at = f.archive.t; // déjà atteint par les parties cumulées : date de la dernière d'entre elles
     } else if (def.source === 'games') {
       const k = firstReaching(def, f, f.games.length, (n) => ({ ...f, games: f.games.slice(0, n) }));
-      at = k === null ? null : f.games[k - 1].t;
+      at = k === null || k > f.games.length ? null : f.games[k - 1].t;
     } else if (def.source === 'puzzle') {
       const k = firstReaching(def, f, f.puzzle.length, (n) => ({ ...f, puzzle: f.puzzle.slice(0, n) }));
-      at = k === null ? null : dayMs(f.puzzle[k - 1].date);
+      at = k === null || k > f.puzzle.length ? null : dayMs(f.puzzle[k - 1].date);
+    } else if (def.source === 'xp') {
+      at = levelReachedAt(f, def.target);
     }
     if (at === null) at = memo ?? now;
     else if (memo !== null) at = Math.min(at, memo);
@@ -233,9 +272,15 @@ export interface AchMemory {
   announced: string[];
   /** Première évaluation faite (les succès déjà acquis à ce moment-là ne sont pas annoncés). */
   seeded: boolean;
+  /**
+   * Génération du catalogue déjà vue (voir ACH_CATALOG). Absente d'une ancienne mémoire : 1 si elle est
+   * amorcée (les 34 premiers succès), 0 sinon. Les succès d'une génération plus récente, déjà acquis à la
+   * mise à jour, sont annoncés « en silence ».
+   */
+  cat: number;
 }
 
-const emptyMemory = (): AchMemory => ({ v: ACH_VERSION, unlocked: {}, announced: [], seeded: false });
+const emptyMemory = (): AchMemory => ({ v: ACH_VERSION, unlocked: {}, announced: [], seeded: false, cat: 0 });
 
 export function cleanAchMemory(raw: unknown): AchMemory {
   const out = emptyMemory();
@@ -249,13 +294,14 @@ export function cleanAchMemory(raw: unknown): AchMemory {
   }
   if (Array.isArray(r.announced)) out.announced = [...new Set(r.announced.filter(isAchievementId))];
   out.seeded = r.seeded === true;
+  out.cat = typeof r.cat === 'number' && Number.isInteger(r.cat) && r.cat >= 0 && r.cat <= ACH_CATALOG ? r.cat : out.seeded ? 1 : 0;
   return out;
 }
 
 export function loadAchMemory(store: KeyValueStore): AchMemory {
   try {
     const raw = store.getItem(ACH_KEY);
-    if (!raw || raw.length > 20_000) return emptyMemory();
+    if (!raw || raw.length > 60_000) return emptyMemory();
     return cleanAchMemory(JSON.parse(raw));
   } catch {
     return emptyMemory();
@@ -276,7 +322,7 @@ export function saveAchMemory(store: KeyValueStore, m: AchMemory): boolean {
 export function mergeAchMemory(a: AchMemory, b: AchMemory): AchMemory {
   const unlocked = { ...a.unlocked };
   for (const [id, t] of Object.entries(b.unlocked)) unlocked[id] = id in unlocked ? Math.min(unlocked[id], t) : t;
-  return { v: ACH_VERSION, unlocked, announced: [...new Set([...a.announced, ...b.announced])], seeded: a.seeded || b.seeded };
+  return { v: ACH_VERSION, unlocked, announced: [...new Set([...a.announced, ...b.announced])], seeded: a.seeded || b.seeded, cat: Math.min(a.cat, b.cat) };
 }
 
 /** Données réelles du téléphone : carrière (depuis l'historique), tutoriel, puzzle du jour. */
@@ -291,7 +337,7 @@ export function gatherFacts(store: KeyValueStore): Facts {
   const puzzle: PuzzleDay[] = [];
   try {
     const save = loadPuzzleSave(store);
-    for (const [date, rec] of Object.entries(save.days)) if (rec.result) puzzle.push({ date, counted: rec.counted, wrong: rec.result.wrong });
+    for (const [date, rec] of Object.entries(save.days)) if (rec.result) puzzle.push({ date, counted: rec.counted, wrong: rec.result.wrong, score: rec.result.score, pieces: rec.result.pieces });
     puzzle.sort((a, b) => (a.date < b.date ? -1 : 1));
   } catch {
     /* puzzle illisible : aucun succès de puzzle calculé */
@@ -321,9 +367,15 @@ export function checkAchievements(store: KeyValueStore, facts: Facts = gatherFac
     mem.seeded = true;
     mem.announced = [...new Set([...mem.announced, ...unlockedIds])];
   } else {
+    if (mem.cat < ACH_CATALOG) {
+      // Mise à jour de l'appli : les succès nouveaux déjà atteints sont acquis sans notification (leur date est calculée).
+      const silent = states.filter((s) => s.unlocked && (s.def.since ?? 1) > mem.cat).map((s) => s.def.id);
+      mem.announced = [...new Set([...mem.announced, ...silent])];
+    }
     newly = states.filter((s) => s.unlocked && !mem.announced.includes(s.def.id));
     if (newly.length) mem.announced = [...mem.announced, ...newly.map((s) => s.def.id)];
   }
+  mem.cat = ACH_CATALOG;
   if (JSON.stringify(mem) !== before) saveAchMemory(store, mem);
   return { states, newly };
 }
@@ -331,6 +383,6 @@ export function checkAchievements(store: KeyValueStore, facts: Facts = gatherFac
 /** Ids des cosmétiques débloqués (gratuits compris : à compléter par l'appelant avec les valeurs de départ). */
 export function unlockedRewards(states: readonly AchievementState[]): Record<CosmeticKind, Set<string>> {
   const out: Record<CosmeticKind, Set<string>> = { frame: new Set(), banner: new Set(), title: new Set() };
-  for (const s of states) if (s.unlocked) out[s.def.reward.kind].add(s.def.reward.id);
+  for (const s of states) if (s.unlocked && s.def.reward) out[s.def.reward.kind].add(s.def.reward.id);
   return out;
 }

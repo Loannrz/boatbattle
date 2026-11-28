@@ -201,7 +201,7 @@ export function renderProfileScreen(host: ProfileHost, start: View = 'profile'):
     return a ? `Succès : ${a}` : undefined;
   }
   function achNameFor(kind: CosmeticKind, id: string): string | null {
-    const s = view.states.find((x) => x.def.reward.kind === kind && x.def.reward.id === id);
+    const s = view.states.find((x) => x.def.reward?.kind === kind && x.def.reward.id === id);
     return s ? s.def.name : null;
   }
   const explain = (kind: CosmeticKind) => (it: ChoiceItem) => toast(`Ce ${KIND_LABEL[kind]} se débloque avec le succès « ${achNameFor(kind, it.id) ?? '?'} ».`, 'info');
@@ -457,6 +457,7 @@ export function renderProfileScreen(host: ProfileHost, start: View = 'profile'):
               h('strong', { class: 'pf-level-num' }, `Niveau ${l.level}`),
               progressBar(l.ratio, `Expérience : ${l.need > 0 ? `${l.into} sur ${l.need}` : 'niveau maximal'}`),
               h('span', { class: 'muted small' }, l.need > 0 ? `${fmt(l.into)} / ${fmt(l.need)} points pour le niveau ${l.level + 1}` : `${fmt(l.xp)} points, niveau maximal`),
+              h('span', { class: 'muted small' }, 'Points : 10 par partie, 30 de plus pour une victoire (5 pour une défaite), 2 par déclaration juste. Le puzzle du jour rapporte 15, plus des bonus (sans faute, bon score, série de jours).'),
             ),
           ),
         ),

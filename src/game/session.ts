@@ -100,6 +100,8 @@ import type { Recipient, Transport } from './transport';
 import { EMOTE_RECV_MS, EMOTE_SEND_MS, EmoteLimiter, isEmoteId } from './emotes';
 import { clockLeft, isClockState, sanitizeTurnLimit, type ClockState } from './turnClock';
 import { cleanHandicap, drawHandicap, handicapError, nextHandicapCount, removedOf, type Handicap } from './handicap';
+import { isRoomKey, isSeatKey, newSeatKey } from './lobby';
+import { MAX_GAME_NAME, publicName } from './moderation';
 
 export type Mode = 'online' | 'local' | 'bot';
 
@@ -163,6 +165,50 @@ export interface PlayerSlot {
    * à l'arrivée et exigé à la reconnexion : personne ne peut prendre la place d'un autre.
    */
   token?: string;
+  /** Hôte, partie publiée en ligne : clé SECRÈTE du canal de reprise de cette place (donnée à l'invité avec son jeton, jamais publiée). */
+  rk?: string;
+}
+
+/**
+ * Partie publiée en ligne (voir game/lobby.ts et net/online.ts). Absent = partie d'avant les parties
+ * publiées, ou hors ligne : rien de ce qui suit ne s'applique alors.
+ */
+export interface RoomState {
+  /** Clé du canal où la partie accueille de nouveaux joueurs (publique : elle est dans l'annonce ; privée : le code). */
+  key: string;
+  /** Joueurs au total, hôte compris (2 à 4), décidé par l'hôte. */
+  seats: number;
+  /** Nom de la partie. */
+  name: string;
+  /** Publique (dans la liste) ou privée (rejointe avec le code). */
+  pub: boolean;
+  /** Hôte : heure de publication (ms), pour l'ordre de la liste. */
+  since?: number;
+  /** Hôte : partie créée par le jumelage de la recherche aléatoire. */
+  auto?: boolean;
+  /** Invité : clé secrète du canal de reprise de ma place, reçue de l'hôte. */
+  seat?: string;
+  /**
+   * Invité : ce que la fiche montrait quand j'ai rejoint. Rejoindre vaut acceptation de CE jeu avec CES
+   * réglages : si l'hôte envoie autre chose, l'écran « accepter / refuser » revient.
+   */
+  expect?: { set: string; mode: GameModeId; limit: number; spells: boolean } | null;
+}
+
+/** Relit une partie publiée sauvegardée ; null si elle est abîmée. */
+export function cleanRoom(raw: unknown): RoomState | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (!isRoomKey(r.key) || !Number.isInteger(r.seats) || (r.seats as number) < 2 || (r.seats as number) > MAX_PLAYERS || typeof r.name !== 'string' || typeof r.pub !== 'boolean') return null;
+  const room: RoomState = { key: r.key, seats: r.seats as number, name: r.name.slice(0, MAX_GAME_NAME), pub: r.pub };
+  if (typeof r.since === 'number' && Number.isFinite(r.since)) room.since = r.since;
+  if (r.auto === true) room.auto = true;
+  if (isSeatKey(r.seat)) room.seat = r.seat;
+  const x = r.expect as Record<string, unknown> | null | undefined;
+  if (x && typeof x === 'object' && typeof x.set === 'string' && parseMode(x.mode) !== null && typeof x.limit === 'number' && typeof x.spells === 'boolean') {
+    room.expect = { set: x.set, mode: parseMode(x.mode)!, limit: sanitizeTurnLimit(x.limit), spells: x.spells };
+  }
+  return room;
 }
 
 export interface PlayerState {
@@ -215,6 +261,8 @@ export interface PlayerState {
    * pièces retirées de son jeu. Absent ou null = aucun (ancienne sauvegarde, partie normale).
    */
   handicap?: Handicap | null;
+  /** Partie publiée en ligne : canal, places, nom (voir RoomState). Absent = aucune. */
+  room?: RoomState | null;
 }
 
 export type Phase = 'lobby' | 'review' | 'setup' | 'waiting' | 'playing' | 'over';
@@ -359,6 +407,8 @@ export class PlayerSession {
   private profileLimit = new ProfileLimiter();
   private myProfile: PublicProfile | null = null;
   private myProfileJson: string | null = null;
+  /** Partie publiée : heure locale (ms) de la fin du compte à rebours de lancement, null = aucun (éphémère). */
+  countdownEnd: number | null = null;
 
   constructor(
     state: PlayerState,
@@ -393,6 +443,10 @@ export class PlayerSession {
       if (st.handicap === undefined || st.handicap === null) delete st.handicap;
       else if (handicapError(st.handicap, st.pieceSet ?? st.proposedSet, st.players.length)) return null;
       else st.handicap = cleanHandicap(st.handicap);
+      // Partie publiée : absente (ancienne sauvegarde) = aucune ; abîmée = oubliée (la partie reste lisible, sans reprise en ligne).
+      const room = st.room === undefined || st.room === null ? null : cleanRoom(st.room);
+      if (room) st.room = room;
+      else delete st.room;
       return new PlayerSession(st, store, key);
     } catch {
       return null;
@@ -683,6 +737,7 @@ export class PlayerSession {
       while (!s.launched && s.players.length <= peer && s.players.length < MAX_PLAYERS) s.players.push(emptySlot());
       this.sendSync(peer, true);
       this.sendRoster();
+      this.sendRoom(peer);
       this.sendMyProfile(peer);
       this.sendProfilesTo(peer, true); // même les inconnus : efface un profil périmé gardé par un téléphone qui revient
     } else {
@@ -699,29 +754,100 @@ export class PlayerSession {
     this.send({ t: 'roster', players: s.players.map((p) => p.name), launched: s.launched }, 'all');
   }
 
+  // ---------- partie publiée en ligne ----------
+
+  /** Joueurs au total, hôte compris : le choix de l'hôte pour une partie publiée, sinon le maximum. */
+  get seats(): number {
+    return this.state.room?.seats ?? MAX_PLAYERS;
+  }
+
+  /** Hôte : annonce aux invités les infos de la partie publiée (places, nom) et le compte à rebours en cours. */
+  private sendRoom(to: Recipient = 'all'): void {
+    const s = this.state;
+    if (s.me !== 0 || !s.room) return;
+    const cd = this.countdownEnd === null ? null : Math.max(0, Math.min(10_000, Math.round(this.countdownEnd - Date.now())));
+    this.send({ t: 'room', seats: s.room.seats, name: s.room.name, pub: s.room.pub, cd }, to);
+  }
+
+  /** Hôte : démarre (durée en ms) ou annule (null) le compte à rebours du lancement, montré à tous. Il ne lance rien lui-même. */
+  setCountdown(ms: number | null): void {
+    const s = this.state;
+    if (s.me !== 0 || !s.room || s.launched) return;
+    this.countdownEnd = ms === null ? null : Date.now() + Math.max(0, Math.min(10_000, ms));
+    this.sendRoom();
+    this.refresh();
+  }
+
+  /** Invité : clé secrète de reprise de ma place, reçue de l'hôte avec mon jeton. */
+  setSeatKey(rk: string | undefined): void {
+    const s = this.state;
+    if (s.me === 0 || !s.room || !isSeatKey(rk) || s.room.seat === rk) return;
+    s.room = { ...s.room, seat: rk };
+    this.changed();
+  }
+
+  /** Invité : infos de la partie publiée annoncées par l'hôte. */
+  private onRoom(msg: { seats: number; name: string; pub: boolean; cd: number | null }): void {
+    const s = this.state;
+    if (s.me === 0 || !s.room) return;
+    const name = publicName(msg.name, MAX_GAME_NAME, 'Partie');
+    this.countdownEnd = msg.cd === null || s.launched ? null : Date.now() + msg.cd;
+    if (s.room.seats !== msg.seats || s.room.name !== name || s.room.pub !== msg.pub) {
+      s.room = { ...s.room, seats: msg.seats, name, pub: msg.pub };
+      this.changed();
+    } else this.refresh();
+  }
+
+  /**
+   * Invité d'une partie rejointe depuis sa fiche : le jeu proposé est accepté d'office s'il est bien celui
+   * que la fiche montrait, avec le même mode, le même chrono et les sorts dans le même état. Sinon rien
+   * n'est accepté ici, et l'écran « accepter / refuser » s'affiche comme avant.
+   */
+  private autoAccept(): boolean {
+    const s = this.state;
+    const x = s.room?.expect;
+    const set = s.proposedSet;
+    if (!x || !set || s.me === 0 || s.pieceSet) return false;
+    if (setHash(set) !== x.set || s.gameMode !== x.mode || (s.turnLimit ?? 0) !== x.limit || s.spellCfg.enabled !== x.spells) return false;
+    s.pieceSet = set;
+    s.proposedSet = null;
+    s.refusedHash = null;
+    s.placement = [];
+    this.send({ t: 'set-accept', hash: setHash(set) }, 0);
+    this.emit({ type: 'set-accepted' });
+    return true;
+  }
+
+  /** Nom d'un autre joueur tel qu'on le garde : dans une partie publiée (des inconnus), il est borné et modéré. */
+  private shownName(name: string): string {
+    return this.state.room && name ? publicName(name, 20, 'Joueur') : name;
+  }
+
   /**
    * Hôte : un invité se présente sur le hub. Retourne sa place, ou une raison de refus.
    * `me` null = nouvel invité (place libre attribuée) ; sinon reconnexion à sa place.
    */
-  admit(hello: Hello): { ok: true; index: PlayerIndex; token: string } | { ok: false; reason: string } {
+  admit(hello: Hello): { ok: true; index: PlayerIndex; token: string; rk?: string } | { ok: false; reason: string } {
     const s = this.state;
     if (s.me !== 0) return { ok: false, reason: 'Ce téléphone n’est pas l’hôte.' };
     if (hello.me === null) {
       if (s.launched) return { ok: false, reason: 'La partie est déjà lancée : on ne peut plus la rejoindre.' };
-      for (let i = 1; i < MAX_PLAYERS; i++) {
+      const seats = this.seats; // partie publiée : le nombre de joueurs choisi par l'hôte
+      for (let i = 1; i < seats; i++) {
         const idx = i as PlayerIndex;
         if (idx < s.players.length && this.isOnline(idx)) continue;
         while (s.players.length <= idx) s.players.push(emptySlot());
         const token = newToken();
-        s.players[idx] = { ...emptySlot(), token }; // place neuve : l'ancien occupant éventuel (parti) est oublié
+        const rk = s.room ? newSeatKey() : undefined;
+        s.players[idx] = rk ? { ...emptySlot(), token, rk } : { ...emptySlot(), token }; // place neuve : l'ancien occupant éventuel (parti) est oublié
         delete this.profiles[idx];
         delete this.profileJson[idx];
         this.profileLimit.reset(idx);
         this.send({ t: 'profile', who: idx, p: null }, 'all'); // les autres oublient l'ancien occupant de cette place
         this.persist();
-        return { ok: true, index: idx, token };
+        return rk ? { ok: true, index: idx, token, rk } : { ok: true, index: idx, token };
       }
-      return { ok: false, reason: 'La partie est complète (4 joueurs).' };
+      return { ok: false, reason: `La partie est complète (${seats} joueurs).` };
     }
     if (hello.me === 0) return { ok: false, reason: 'Deux téléphones ne peuvent pas être l’hôte de la même partie.' };
     if (hello.me >= s.players.length) return { ok: false, reason: 'Cette place n’existe pas dans la partie.' };
@@ -729,7 +855,8 @@ export class PlayerSession {
     // synchronisation remettra le joueur à niveau (par exemple s'il a raté une revanche).
     const expected = s.players[hello.me].token;
     if (!expected || hello.token !== expected) return { ok: false, reason: 'Ce téléphone n’est pas le joueur de cette place (jeton de reconnexion invalide).' };
-    return { ok: true, index: hello.me, token: expected };
+    const rk = s.players[hello.me].rk;
+    return rk ? { ok: true, index: hello.me, token: expected, rk } : { ok: true, index: hello.me, token: expected };
   }
 
   /** Invité : jeton de ma place, reçu de l'hôte. */
@@ -1271,6 +1398,7 @@ export class PlayerSession {
     if (s.me !== 0 || s.launched || s.players.length < 2) return false;
     if (!this.opponents.every((i) => this.isOnline(i))) return false;
     s.launched = true;
+    this.countdownEnd = null;
     this.sendRoster();
     this.sendSyncAll(false);
     this.emit({ type: 'launched' });
@@ -1282,6 +1410,26 @@ export class PlayerSession {
   removeSlot(i: PlayerIndex): void {
     const s = this.state;
     if (s.me !== 0 || s.launched || i === 0 || i >= s.players.length || this.isOnline(i)) return;
+    this.dropSlot(i);
+  }
+
+  /**
+   * Hôte, dans le salon : retire un invité, connecté ou non. Connecté, il est prévenu (il ne tentera pas de
+   * revenir tout seul) avant que son lien soit coupé. Sa place, son jeton et sa clé de reprise sont oubliés.
+   */
+  kick(i: PlayerIndex, reason = 'L’hôte t’a retiré de la partie.'): boolean {
+    const s = this.state;
+    if (s.me !== 0 || s.launched || i === 0 || i >= s.players.length) return false;
+    if (this.isOnline(i)) {
+      if (this.transport?.kick) this.transport.kick(i, reason);
+      else this.transport?.drop?.(i);
+    }
+    this.dropSlot(i);
+    return true;
+  }
+
+  private dropSlot(i: PlayerIndex): void {
+    const s = this.state;
     this.transport?.drop?.(i);
     s.players.splice(i, 1);
     this.profiles.splice(i, 1); // les invités suivants avancent d'une place, leurs profils aussi
@@ -1470,9 +1618,11 @@ export class PlayerSession {
     const next = freshState(s.mode, s.me, s.myName, gameId, s.pieceSet, cfg ?? s.spellCfg, s.players.map((p) => p.name), limit ?? s.turnLimit ?? 0, gameMode ?? s.gameMode);
     next.launched = s.mode !== 'online' || !lobby;
     if (handicap) next.handicap = cleanHandicap(handicap); // chaque partie repart sans désavantage (champ absent), sauf revanche avec désavantage
+    if (s.room) next.room = s.room; // la partie publiée (canal, places, nom) survit aux revanches
     for (let i = 0; i < next.players.length; i++) {
       next.players[i].setHash = s.players[i].setHash;
       next.players[i].token = s.players[i].token; // les jetons de reconnexion survivent aux revanches
+      if (s.players[i].rk) next.players[i].rk = s.players[i].rk;
     }
     if (newSet && (!s.pieceSet || setHash(newSet) !== setHash(s.pieceSet))) {
       if (s.me === 0) {
@@ -1572,6 +1722,9 @@ export class PlayerSession {
           this.refresh();
         }
         return;
+      case 'room':
+        if (from === 0) this.onRoom(msg);
+        return;
       case 'pause':
         // Affichage seulement : seul le joueur actif peut mettre son chrono en pause chez les autres.
         if (msg.n === s.log.length && from === this.attackerOf(msg.n)) {
@@ -1599,12 +1752,13 @@ export class PlayerSession {
   private adoptRoster(names: string[], launched: boolean): void {
     const s = this.state;
     if (s.launched && s.log.length > 0) return; // en partie, la liste ne bouge plus
-    const next: PlayerSlot[] = names.map((n, i) => (i === s.me ? { ...(s.players[i] ?? emptySlot()), name: s.myName } : { ...(s.players[i] ?? emptySlot()), name: n || s.players[i]?.name || '' }));
+    const next: PlayerSlot[] = names.map((n, i) => (i === s.me ? { ...(s.players[i] ?? emptySlot()), name: s.myName } : { ...(s.players[i] ?? emptySlot()), name: this.shownName(n) || s.players[i]?.name || '' }));
     while (next.length <= s.me) next.push(emptySlot(next.length === s.me ? s.myName : ''));
     s.players = next;
     this.profiles.length = Math.min(this.profiles.length, next.length); // une place qui n'existe plus n'a plus de profil
     const justLaunched = launched && !s.launched;
     if (justLaunched) s.launched = true;
+    if (launched) this.countdownEnd = null;
     this.emit({ type: 'roster' });
     if (justLaunched) this.emit({ type: 'launched' });
     this.changed();
@@ -1620,7 +1774,7 @@ export class PlayerSession {
       return;
     }
     this.resetFor(gameId, s.me !== 0 ? set : null, s.me !== 0 ? cfg : null, lobby, s.me !== 0 ? limit : null, s.me !== 0 ? gameMode : null, hc);
-    if (this.state.proposedSet) this.emit({ type: 'set-proposed' });
+    if (this.state.proposedSet && !this.autoAccept()) this.emit({ type: 'set-proposed' });
     this.emit({ type: 'newgame' });
     this.sendSyncAll(false);
     this.changed();
@@ -1673,7 +1827,7 @@ export class PlayerSession {
     }
     if (s.me === 0 && !s.launched) while (s.players.length <= from && s.players.length < MAX_PLAYERS) s.players.push(emptySlot());
     if (!s.players[from]) return; // place inconnue
-    if (msg.name) s.players[from].name = msg.name;
+    if (msg.name) s.players[from].name = this.shownName(msg.name);
     s.players[from].ready = msg.ready;
     if (from === 0 && s.me !== 0 && msg.cfg && s.log.length === 0 && !s.ready) s.spellCfg = cloneSpellConfig(msg.cfg);
     if (from === 0 && s.me !== 0 && msg.limit !== undefined && s.log.length === 0 && !s.ready) s.turnLimit = sanitizeTurnLimit(msg.limit);
@@ -1691,7 +1845,7 @@ export class PlayerSession {
           s.pieceSet = null;
           s.proposedSet = msg.set;
           s.placement = [];
-          this.emit({ type: 'set-proposed' });
+          if (!this.autoAccept()) this.emit({ type: 'set-proposed' });
         }
       }
     }
@@ -1712,6 +1866,9 @@ export class PlayerSession {
       if (msg.setHash === this.mySetHash) s.players[from].refused = false;
     }
     if (from === 0 && s.firstPlayer === null && msg.firstPlayer !== null && s.me !== 0 && s.pieceSet && s.launched && msg.firstPlayer < this.playerCount) s.firstPlayer = msg.firstPlayer;
+
+    // Nouvelle partie apprise par ce 'sync' (revanche manquée) : le jeu proposé passe par la même règle d'acceptation.
+    if (s.proposedSet && s.refusedHash === null) this.autoAccept();
 
     const stalled = this.mergeLog(msg.log, from);
     if (s.pending && s.pending.n < s.log.length) s.pending = null;

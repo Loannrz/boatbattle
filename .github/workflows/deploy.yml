@@ -27,7 +27,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # Parties en ligne : adresse et clé PUBLIQUE du projet Supabase (Settings > Secrets and variables >
+      # Actions > Variables). Ce ne sont pas des secrets : elles finissent dans la page. Sans elles,
+      # l'appli publiée reste en « mode essai local ».
       - run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

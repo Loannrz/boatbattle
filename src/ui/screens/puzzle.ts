@@ -5,12 +5,14 @@
  */
 
 import '../puzzle.css';
+import '../xpGain.css';
 import { COLORS } from '../../config/pieces';
 import { cellKey, cellLabel, edgeLabel, placementParts, sameEdge, type Claim, type Edge, type Part, type Placement, type Side } from '../../engine';
 import {
   GENERATOR_VERSION,
   PuzzleGame,
   PUZZLE_GRID_SIZE,
+  countsForDay,
   dateKey,
   displayDate,
   formatTime,
@@ -20,7 +22,9 @@ import {
   type PuzzleEvent,
   type PuzzleMark,
 } from '../../game/puzzle';
-import { loadPuzzleSave, puzzleStats, savePuzzleDay, type PuzzleResult } from '../../game/puzzleStore';
+import { syncCareerFull } from '../../game/career';
+import { loadPuzzleSave, puzzleResults, puzzleStats, savePuzzleDay, type PuzzleResult } from '../../game/puzzleStore';
+import { levelInfo, puzzleDayXp, totalXp } from '../../game/xp';
 import { createBoard, edgeAt, partsThumb, type BoardPiece, type EdgeShade } from '../boardView';
 import { applyDrag, attachMarkDrag } from '../markDrag';
 import { confirmBox, h, icon, toast } from '../dom';
@@ -110,7 +114,7 @@ export function renderPuzzle(onBack: () => void): HTMLElement {
     const rec = loadPuzzleSave(store).days[d];
     date = d;
     result = rec?.result;
-    counted = rec ? rec.counted : d === today();
+    counted = rec ? rec.counted : countsForDay(d);
     game = new PuzzleGame(puzzle, result ? undefined : rec?.progress);
     segStart = null;
     tab = 'shoot';
@@ -148,6 +152,7 @@ export function renderPuzzle(onBack: () => void): HTMLElement {
     if (!game.solved || result) return;
     bankTime();
     segStart = null;
+    counted = counted && countsForDay(date); // résolu un autre jour que le sien : n'entre plus dans la série
     result = { shots: game.shots, wrong: game.wrongClaims, score: game.score, ms: game.elapsedMs, pieces: game.totalPieces };
     savePuzzleDay(store, date, { gen: GENERATOR_VERSION, counted, result }, today());
     selectedPiece = null;
@@ -213,7 +218,7 @@ export function renderPuzzle(onBack: () => void): HTMLElement {
       'header',
       { class: 'topbar game-top' },
       h('button', { class: 'icon-btn', 'aria-label': 'Retour', onclick: back }, icon(ICONS.chevronLeft)),
-      h('div', { class: 'top-center' }, h('div', { class: 'turn' }, title), date !== today() ? h('div', { class: 'players' }, 'Puzzle passé : sans effet sur la série') : null),
+      h('div', { class: 'top-center' }, h('div', { class: 'turn' }, title), !countsForDay(date) ? h('div', { class: 'players' }, 'Puzzle passé : sans effet sur la série') : null),
       withPast
         ? h('button', { class: 'icon-btn', 'aria-label': 'Puzzles passés', onclick: () => ((view = 'past'), render()) }, icon(ICONS.book))
         : h('span', { class: 'icon-btn placeholder', 'aria-hidden': 'true' }),
@@ -549,6 +554,31 @@ export function renderPuzzle(onBack: () => void): HTMLElement {
 
   // ---------- vue : résultat ----------
 
+  /** « +32 XP » avec le détail ligne par ligne et la barre de niveau (une seule fois par date : calculé depuis les résultats enregistrés). */
+  function xpBlock(): HTMLElement | null {
+    try {
+      const days = puzzleResults(loadPuzzleSave(store));
+      const detail = puzzleDayXp(days, date);
+      if (!detail) return null;
+      const career = syncCareerFull(store);
+      const info = levelInfo(totalXp(career.games, career.archive, days));
+      return h(
+        'section',
+        { class: 'xp-gain', 'aria-label': `Expérience gagnée : ${detail.total} points` },
+        h('strong', { class: 'xp-gain-total' }, `+${detail.total} XP`),
+        h('ul', { class: 'xp-gain-lines' }, ...detail.lines.map((l, i) => h('li', { style: { '--i': String(i) } }, h('span', null, l.label), h('b', null, `+${l.xp}`)))),
+        h(
+          'div',
+          { class: 'xp-gain-level' },
+          h('span', { class: 'small' }, `Niveau ${info.level}`),
+          h('div', { class: 'xp-gain-bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(info.ratio * 100), 'aria-label': 'Progression du niveau' }, h('span', { style: { transform: `scaleX(${info.ratio})` } })),
+        ),
+      );
+    } catch {
+      return null;
+    }
+  }
+
   function resultView(): HTMLElement[] {
     const r = result!;
     const board = createBoard({ size: PUZZLE_GRID_SIZE,
@@ -572,6 +602,7 @@ export function renderPuzzle(onBack: () => void): HTMLElement {
           h('div', null, h('dt', null, 'Déclarations fausses'), h('dd', null, String(r.wrong))),
         ),
         h('p', { class: 'muted small center' }, 'Score = tirs + déclarations fausses. Plus c’est bas, mieux c’est.'),
+        xpBlock(),
         counted ? statsLine() : h('p', { class: 'muted small center' }, 'Puzzle passé : sans effet sur la série ni sur le meilleur score.'),
         h('h3', null, 'La grille'),
         board.root,

@@ -93,6 +93,35 @@ export function frameParts(id: string, accent: string, uid: string): { back: str
         front: sp,
       };
     }
+    case 'corail': {
+      const branch = (a: number, big: boolean) => {
+        const d = big ? 'M0 2V-12M0 -6L-6 -14M0 -9L6 -17' : 'M0 2V-8M0 -4L-4 -10';
+        return `<g transform="rotate(${a} 60 60)"><g transform="translate(60 6)"><path d="${d}" fill="none" stroke="${OUT}" stroke-width="6.4" stroke-linecap="round"/><path d="${d}" fill="none" stroke="${big ? '#ff6f61' : '#ff9b8a'}" stroke-width="3.2" stroke-linecap="round"/></g></g>`;
+      };
+      const br = Array.from({ length: 12 }, (_, i) => branch(i * 30 + 15, i % 2 === 0)).join('');
+      return {
+        back: `<circle cx="60" cy="60" r="54" fill="none" stroke="${OUT}" stroke-width="9"/><circle cx="60" cy="60" r="54" fill="none" stroke="#f4a08f" stroke-width="5.6"/>`,
+        front: `<g class="fr-drift">${br}</g>`,
+      };
+    }
+    case 'tonnerre': {
+      const bolt = (a: number) => `<g transform="rotate(${a} 60 60)"><path class="fr-twinkle" style="animation-delay:${((a / 90) * 0.35).toFixed(2)}s" transform="translate(60 6)" d="M3 -9L-5 2H0L-3 11L6 -1H1Z" fill="#ffe14d" stroke="${OUT}" stroke-width="1.6" stroke-linejoin="round"/></g>`;
+      return {
+        back: `<circle cx="60" cy="60" r="55" fill="none" stroke="${OUT}" stroke-width="9.6"/><circle cx="60" cy="60" r="55" fill="none" stroke="#2a2f55" stroke-width="6.4"/><circle cx="60" cy="60" r="55" fill="none" stroke="#7aa7ff" stroke-width="1.6" stroke-dasharray="3 7"/>`,
+        front: [0, 90, 180, 270].map(bolt).join(''),
+      };
+    }
+    case 'perles': {
+      const g1 = g('pl');
+      const pearls = Array.from({ length: 12 }, (_, i) => {
+        const t = (i * Math.PI) / 6;
+        return `<circle cx="${n1(60 + 55.5 * Math.sin(t))}" cy="${n1(60 - 55.5 * Math.cos(t))}" r="${i % 3 === 0 ? 5 : 3.8}" fill="url(#${g1})" stroke="${OUT}" stroke-width="1.5"/>`;
+      }).join('');
+      return {
+        back: `<defs><radialGradient id="${g1}" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".6" stop-color="#f1e4f2"/><stop offset="1" stop-color="#c9b3d6"/></radialGradient></defs><circle cx="60" cy="60" r="55.5" fill="none" stroke="${OUT}" stroke-width="8"/><circle cx="60" cy="60" r="55.5" fill="none" stroke="#7fb7c9" stroke-width="4.6"/>`,
+        front: pearls,
+      };
+    }
     default:
       return { back: `<circle cx="60" cy="60" r="54.6" fill="none" stroke="${OUT}" stroke-width="7.6"/><circle cx="60" cy="60" r="54.6" fill="none" stroke="${accent}" stroke-width="4.4"/>`, front: '' };
   }
@@ -150,6 +179,17 @@ export function bannerInner(id: string, uid: string): string {
       return `<defs>${grad(g('a'), [[0, '#ffe58a'], [0.5, '#e0a41d'], [1, '#fff0a8']], 1, 1)}</defs><rect width="360" height="100" fill="url(#${g('a')})"/><path d="M0 50L45 0L90 50L45 100ZM90 50L135 0L180 50L135 100ZM180 50L225 0L270 50L225 100ZM270 50L315 0L360 50L315 100Z" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="2"/><path d="M-20 100L60 0H90L10 100Z" fill="#fff" fill-opacity=".28" class="fr-drift"/>`;
     case 'legende':
       return `<defs>${grad(g('a'), [[0, '#3a1f78'], [0.5, '#9b3fa8'], [1, '#e8745a']], 1, 0)}</defs><rect width="360" height="100" fill="url(#${g('a')})"/>${stars([[40, 24, 5], [100, 70, 3.6], [160, 20, 4.6], [210, 64, 6], [270, 28, 4], [330, 74, 5], [310, 16, 3], [70, 90, 2.6], [240, 92, 2.6]], '#ffe9a8')}<path d="M180 6L186 44L224 50L186 56L180 94L174 56L136 50L174 44Z" fill="#fff" fill-opacity=".14"/>`;
+    case 'coucher':
+      return `<defs>${grad(g('a'), [[0, '#3b2a73'], [0.5, '#e8745a'], [1, '#ffd27a']], 0, 1)}${grad(g('s'), [[0, '#f9b24d'], [1, '#2f5f9a']], 0, 1)}</defs><rect width="360" height="100" fill="url(#${g('a')})"/><circle cx="250" cy="58" r="24" fill="#fff1b8"/><rect y="58" width="360" height="42" fill="url(#${g('s')})"/><g class="fr-wave"><path d="M-20 74q15 -8 30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0V100H-20Z" fill="#2a4f86" fill-opacity=".7"/></g><path d="M226 66h48M232 72h36M238 78h24" stroke="#fff1b8" stroke-width="2" stroke-linecap="round" stroke-opacity=".7"/>${stars([[40, 18, 2.4], [110, 10, 2], [320, 22, 2.4]], '#ffe9a8')}`;
+    case 'abysses': {
+      const bub = (x: number, y: number, r: number) => `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="#9fe3ff" stroke-width="1.2" stroke-opacity=".8"/>`;
+      return `<defs>${grad(g('a'), [[0, '#06223f'], [1, '#02060f']], 0, 1)}</defs><rect width="360" height="100" fill="url(#${g('a')})"/><g class="fr-drift">${bub(40, 70, 5)}${bub(52, 48, 3)}${bub(300, 62, 6)}${bub(318, 34, 3.4)}${bub(120, 82, 3)}</g><g class="fr-drift2"><path d="M150 54q16 -14 32 0q-16 14 -32 0ZM182 54l12 -8v16Z" fill="#46d2ff" fill-opacity=".85"/><circle cx="160" cy="52" r="2" fill="#02060f"/></g>${stars([[220, 20, 2.6], [90, 24, 2], [260, 78, 2.4]], '#9fe3ff')}<path d="M0 100V88q20 -10 40 0t40 -4v16Z M280 100V90q20 -12 40 -2t40 -6v18Z" fill="#0b2b4a"/>`;
+    }
+    case 'tempete': {
+      const cloud = (x: number, y: number, s: number) => `<g transform="translate(${x} ${y}) scale(${s})" fill="#4a5568"><circle cx="-18" cy="4" r="12"/><circle cx="0" cy="-4" r="16"/><circle cx="20" cy="4" r="12"/><rect x="-30" y="4" width="62" height="12" rx="6"/></g>`;
+      const rain = Array.from({ length: 22 }, (_, i) => `<path d="M${i * 17 + 4} ${30 + (i % 5) * 9}l-5 14" stroke="#9fb6d9" stroke-width="1.4" stroke-linecap="round" stroke-opacity=".7"/>`).join('');
+      return `<defs>${grad(g('a'), [[0, '#1b2236'], [1, '#3a4766']], 0, 1)}</defs><rect width="360" height="100" fill="url(#${g('a')})"/><g class="fr-drift">${cloud(70, 20, 1)}${cloud(250, 14, 1.2)}</g>${rain}<path class="fr-twinkle" d="M172 22L156 56h12l-6 26l24 -38h-13l9 -22Z" fill="#ffe14d" stroke="#fff6b0" stroke-width="1"/><g class="fr-wave"><path d="M-20 90q15 -10 30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0V100H-20Z" fill="#1d3b63"/></g>`;
+    }
     default: {
       // Quadrille : feuille, carreaux et fil rouge
       const lines: string[] = [];

@@ -123,7 +123,22 @@ export function renderSettings(onBack: () => void): HTMLElement {
   const header = (title: string, back: () => void) =>
     h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', 'aria-label': 'Retour', onclick: back }, icon(ICONS.chevronLeft)), h('h1', null, title));
 
+  const FOCUSABLE = 'input, select, textarea, button';
+
+  /** Reconstruit l'écran en gardant le défilement et le focus (sauf si on change de vue, voir `go`). */
   function render() {
+    const scrollEl = root.querySelector('.scroll');
+    const scrollTop = scrollEl?.scrollTop ?? 0;
+    const winY = window.scrollY;
+    const focusIdx = root.contains(document.activeElement) ? [...root.querySelectorAll(FOCUSABLE)].indexOf(document.activeElement as Element) : -1;
+    build();
+    const sc = root.querySelector('.scroll');
+    if (sc) sc.scrollTop = scrollTop;
+    if (window.scrollY !== winY) window.scrollTo(0, winY);
+    if (focusIdx >= 0) (root.querySelectorAll(FOCUSABLE)[focusIdx] as HTMLElement | undefined)?.focus({ preventScroll: true });
+  }
+
+  function build() {
     if (view.kind === 'home') root.replaceChildren(header('Réglages', onBack), homeView());
     else if (view.kind === 'mode') root.replaceChildren(header('Mode de jeu', () => go({ kind: 'home' })), modeSheet(view.id, () => go({ kind: 'home' })));
     else if (view.kind === 'set') root.replaceChildren(header('Jeu de pièces', () => go({ kind: 'home' })), setView(view.id));

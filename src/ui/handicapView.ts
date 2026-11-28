@@ -78,8 +78,7 @@ export function handicapRematchButton(app: App, ctx: GameCtx, session: PlayerSes
       class: 'btn btn-secondary handicap-rematch',
       onclick: () => {
         if (ctx.mode === 'online' && !session.connected) {
-          toast('Reconnecte-toi d’abord pour lancer la revanche.', 'warn');
-          app.reconnect();
+          toast('Aucun joueur n’est connecté : attends leur retour, ou republie la partie.', 'warn', 5000);
           return;
         }
         app.rematch(false, true);

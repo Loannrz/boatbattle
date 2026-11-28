@@ -26,6 +26,8 @@ export interface Transport {
   reassign?(from: PlayerIndex, to: PlayerIndex): void;
   /** Hôte : coupe le lien d'un invité (retiré du salon). */
   drop?(peer: PlayerIndex): void;
+  /** Hôte : prévient un invité connecté qu'il est retiré (il ne tentera pas de revenir), puis coupe son lien. */
+  kick?(peer: PlayerIndex, reason: string): void;
   close(): void;
 }
 
