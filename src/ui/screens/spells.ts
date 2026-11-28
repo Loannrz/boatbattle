@@ -291,7 +291,7 @@ async function playInner(app: App, session: PlayerSession, def: SpellDef): Promi
     params = await askParams(def, session, target);
     if (!params) return;
   }
-  const cost = def.id === 'freeze' ? 'Ce sort ne prend pas ton tour.' : def.id === 'front' ? 'Ce sort ne prend pas ton tour : tu tires juste après. Si tu lances un autre sort ou déclares une pièce, l’effet est perdu.' : 'Lancer un sort remplace ton tir de ce tour.';
+  const cost = def.id === 'freeze' || def.id === 'insurance' ? 'Ce sort ne prend pas ton tour.' : def.id === 'front' ? 'Ce sort ne prend pas ton tour : tu tires juste après. Si tu lances un autre sort ou déclares une pièce, l’effet est perdu.' : 'Lancer un sort remplace ton tir de ce tour.';
   const onWhom = target !== null && session.playerCount > 2 ? ` Cible : ${session.nameOf(target)}.` : '';
   const ok = await confirmBox(`Lancer « ${def.name} » ?`, `${def.desc}${onWhom} ${cost}`, 'Lancer');
   if (!ok) return;

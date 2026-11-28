@@ -29,7 +29,8 @@ import {
 } from '../../engine';
 import type { GuessShape, NoteMark, PlayerSession, ShieldInfo, TurnEntry } from '../../game/session';
 import type { PlayerIndex } from '../../game/protocol';
-import { createBoard, describePieces, edgeAt, type BoardPiece, type EdgeShade } from '../boardView';
+import { isReflected } from '../../game/protocol';
+import { createBoard, describePieces, edgeAt, type BoardPiece, type EdgeShade, type SinkFx } from '../boardView';
 import { applyDrag, attachMarkDrag, inGrid } from '../markDrag';
 import { confirmBox, h, icon, modal, toast } from '../dom';
 import { ICONS } from '../icons';
@@ -40,13 +41,13 @@ import { gridSizeLabel, gridSizeSentence, setDetails, setSummary } from './setti
 import { spellsTab } from './spells';
 import { sandboxTab } from './sandbox';
 import { modeBar, modeCard, shownTurns } from '../modeView';
-import { describeSpell, frontResultText, ghostNote } from '../spellText';
+import { describeSpell, frontResultText, ghostNote, reflectText, shotEdges } from '../spellText';
 import { activeEffects, shotOverlays, spellOverlays } from '../spellVisual';
 import { clockBadge, timeoutNote } from '../turnClockView';
 import { turnLimitLabel } from '../../game/turnClock';
 import { playerColor, type App, type GameCtx } from '../app';
 import { emoteButton } from '../emotes';
-import { RevealTracker, claimKey, revealLabel } from '../reveal';
+import { RevealTracker, SHOCK_MS, SINK_MS, claimFxOn, claimKey, revealLabel, sinkLabel } from '../reveal';
 import '../reveal.css';
 
 // ---------- textes ----------
@@ -97,6 +98,7 @@ export function turnSummary(e: TurnEntry, catalog: Catalog | null, session: Play
     if (session.state.sandbox) return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-muted' }, 'Passe'), ' ', `${session.nameOf(e.by)} passe son tour (mode test)`);
     return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-bad' }, 'Temps écoulé'), ' ', `${session.nameOf(e.by)} a pris trop de temps`);
   }
+  if (isReflected(e.result)) return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Renvoi'), ' ', reflectText(e, (i) => session.nameOf(i), session.state.me));
   if (e.action.kind === 'spell') {
     const self = e.by === session.state.me ? session.state.selfLog[String(e.n)] : undefined;
     return h('span', { class: 'turn-desc' }, h('span', { class: 'tag tag-spell' }, 'Sort'), ' ', describeSpell(e, catalog, self, (i) => session.nameOf(i), session.state.me));
@@ -117,7 +119,7 @@ export function turnSummary(e: TurnEntry, catalog: Catalog | null, session: Play
         : h('span', { class: 'muted' }, frontResultText(null, e.result.ghosts)),
     );
   }
-  if (e.action.kind === 'shot' && e.result.kind === 'shot') {
+  if (e.action.kind === 'shot' && e.result.kind === 'shot' && !e.result.reflected) {
     const same = sameEdge(e.action.edge, e.result.exit);
     return h(
       'span',
@@ -225,7 +227,50 @@ function syncReveals(session: PlayerSession): void {
   let tracker = revealTrackers.get(session);
   if (!tracker) revealTrackers.set(session, (tracker = new RevealTracker()));
   const keys = session.opponents.flatMap((o) => claimKeys(session, session.visibleSunkClaimsOf(o)));
+  // déclarations ratées et boucliers touchés : même suivi (rien n'est rejoué au premier rendu)
+  for (const o of session.opponents) keys.push(...claimFxEntries(session, o).map((f) => f.key));
   tracker.sync(keys.filter((k): k is string => k !== undefined), performance.now());
+}
+
+/**
+ * Déclarations ratées et boucliers touchés sur la grille de `owner`, telles que je peux les voir.
+ * Standard : celles de tout le monde (journal public). Brouillard : seulement les miennes (voir claimFxOn).
+ * Un Camouflage arrive ici comme une déclaration ratée : même animation, rien de révélé.
+ */
+function claimFxEntries(session: PlayerSession, owner: PlayerIndex) {
+  return claimFxOn<Claim>(session.state.log, session.state.gameId, owner, session.state.me, session.gameMode === 'fog');
+}
+
+/** Déclarations ratées en cours d'animation sur la grille de `owner` (la forme coule). */
+function sinksFor(session: PlayerSession, owner: PlayerIndex, label: boolean): SinkFx[] {
+  const tracker = revealTrackers.get(session);
+  if (!tracker) return [];
+  const now = performance.now();
+  const out: SinkFx[] = [];
+  for (const f of claimFxEntries(session, owner)) {
+    if (f.kind !== 'sink') continue;
+    const elapsed = tracker.elapsed(f.key, now, SINK_MS);
+    if (elapsed !== undefined) out.push({ cells: f.claim.cells, color: f.claim.color, elapsed, label: label ? sinkLabel(f.key) : undefined });
+  }
+  return out;
+}
+
+/** Pièces blindées dont le bouclier vient d'être touché : petit choc sur la pièce fissurée. */
+function withShocks(session: PlayerSession, owner: PlayerIndex, shield: { placements: BoardPiece[] }, catalog: Catalog): BoardPiece[] {
+  const tracker = revealTrackers.get(session);
+  if (!tracker || !shield.placements.length) return shield.placements;
+  const now = performance.now();
+  const cellsOf = (cells: readonly { r: number; c: number }[]) => cells.map((c) => `${c.r},${c.c}`).sort().join('|');
+  const fresh = new Map<string, number>();
+  for (const f of claimFxEntries(session, owner)) {
+    const elapsed = f.kind === 'shield' ? tracker.elapsed(f.key, now, SHOCK_MS) : undefined;
+    if (elapsed !== undefined) fresh.set(cellsOf(f.claim.cells), elapsed);
+  }
+  if (!fresh.size) return shield.placements;
+  return shield.placements.map((p) => {
+    const elapsed = fresh.get(cellsOf(placementParts(p, catalog)));
+    return elapsed === undefined ? p : { ...p, shock: { elapsed } };
+  });
 }
 
 /** Ajoute l'animation aux pièces tout juste découvertes (lecture seule : les positions ne bougent pas). */
@@ -250,10 +295,16 @@ function withReveals(session: PlayerSession, claims: Claim[], sunk: { placements
 function shotsOn(session: PlayerSession, owner: PlayerIndex, onlyMine: boolean): { by: PlayerIndex; shots: { edge: Edge; exit: Edge; dist?: number }[] }[] {
   const groups: { by: PlayerIndex; shots: { edge: Edge; exit: Edge; dist?: number }[] }[] = [];
   for (const e of session.state.log) {
+    // Renvoi : le tir de `owner` renvoyé par mon sort repart sur SA grille ; seul moi connais le résultat (comme un tir à moi)
+    if (e.by === owner && e.target === session.state.me && e.reflectIn) {
+      const edges = shotEdges(e.action);
+      groups.push({ by: session.state.me, shots: e.reflectIn.map((sh, i) => ({ edge: edges[i], exit: sh.exit, dist: sh.front?.dist })).filter((x) => x.edge) });
+      continue;
+    }
     if (e.target !== owner || e.by === owner) continue;
     if (onlyMine && e.by !== session.state.me) continue;
     if (session.gameMode === 'fog' && e.by !== session.state.me) continue; // Brouillard : seulement mes tirs
-    if (e.action.kind === 'shot' && e.result.kind === 'shot') groups.push({ by: e.by, shots: [{ edge: e.action.edge, exit: e.result.exit, dist: e.result.front?.dist }] });
+    if (e.action.kind === 'shot' && e.result.kind === 'shot' && !e.result.reflected) groups.push({ by: e.by, shots: [{ edge: e.action.edge, exit: e.result.exit, dist: e.result.front?.dist }] });
     else if (e.action.kind === 'spell' && e.result.kind === 'spell' && e.result.shots && e.action.edges) {
       const edges = e.action.edges;
       groups.push({ by: e.by, shots: e.result.shots.map((sh, i) => ({ edge: edges[i], exit: sh.exit })).filter((x) => x.edge) });
@@ -752,7 +803,8 @@ function boardCard(app: App, session: PlayerSession, owner: PlayerIndex, mode: '
     gutter: 'labels',
     label: `Grille de ${session.nameOf(owner)}`,
     className: 'mini-board',
-    pieces: [...(mode === 'shoot' ? withReveals(session, sunkClaims, sunk, cat, notes.guesses, false) : sunk.placements), ...shield.placements, ...guesses],
+    pieces: [...(mode === 'shoot' ? withReveals(session, sunkClaims, sunk, cat, notes.guesses, false) : sunk.placements), ...(mode === 'shoot' ? withShocks(session, owner, shield, cat) : shield.placements), ...guesses],
+    sinks: mode === 'shoot' ? sinksFor(session, owner, false) : undefined,
     marks: mode === 'notes' ? notes.marks : {},
     edgeShades: shotShades(session, owner, mode === 'notes'),
   });
@@ -926,7 +978,8 @@ function focusedShoot(app: App, ctx: GameCtx, session: PlayerSession, target: Pl
     gutter: 'buttons',
     label: canAct ? `Grille de ${session.nameOf(target)} : touche un bord pour viser. Au clavier : flèches pour choisir, Entrée pour tirer.` : `Grille de ${session.nameOf(target)}`,
     className: 'target',
-    pieces: [...withReveals(session, sunkClaims, sunk, cat, notes.guesses, true), ...shield.placements, ...guesses],
+    pieces: [...withReveals(session, sunkClaims, sunk, cat, notes.guesses, true), ...withShocks(session, target, shield, cat), ...guesses],
+    sinks: sinksFor(session, target, true),
     marks: notes.marks,
     edgeShades: shotShades(session, target, false),
     selectedEdge: selected,
@@ -1184,7 +1237,7 @@ function boardTab(app: App, session: PlayerSession): HTMLElement {
   const allPaths = viewed?.secret?.paths?.length ? viewed.secret.paths : viewed?.secret?.path?.length ? [viewed.secret.path] : [];
   const paths = allPaths.filter((p) => p.length).map((points) => ({ points }));
   const shades: EdgeShade[] = [];
-  if (viewed && viewed.action.kind === 'shot' && viewed.result.kind === 'shot') {
+  if (viewed && viewed.action.kind === 'shot' && viewed.result.kind === 'shot' && !viewed.result.reflected) {
     if (viewed.result.front?.dist) shades.push({ edge: viewed.action.edge, kind: 'front-last', dist: viewed.result.front.dist });
     else if (sameEdge(viewed.action.edge, viewed.result.exit)) shades.push({ edge: viewed.action.edge, kind: 'both-last' });
     else shades.push({ edge: viewed.action.edge, kind: 'in-last' }, { edge: viewed.result.exit, kind: 'out-last' });

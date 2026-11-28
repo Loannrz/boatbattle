@@ -3,9 +3,10 @@
  * connexion en étoile (l'hôte accueille jusqu'à 3 invités et relaie).
  */
 
-import { edgeLabel, sameEdge, type Edge } from '../engine';
+import { edgeLabel, isInsuredMiss, sameEdge, type Edge } from '../engine';
 import { driveBot } from '../game/bot';
 import type { PlayerIndex } from '../game/protocol';
+import { isReflected } from '../game/protocol';
 import { COLORS } from '../config/pieces';
 import { RULES } from '../config/rules';
 import type { Activity } from '../game/protocol';
@@ -28,7 +29,7 @@ import { renderHistory } from './screens/history';
 import { HistoryRecorder } from '../game/history';
 import { activeSet, gameModeSetting, spellConfig } from './library';
 import { resolveMode } from '../engine/modes';
-import { describeSpell, frontShotText, ghostNote, spellName } from './spellText';
+import { describeSpell, frontShotText, ghostNote, reflectText, spellName } from './spellText';
 import { emotesEnabled, store, turnLimit } from './storage';
 
 export type Tab = 'shoot' | 'notes' | 'spells' | 'board' | 'test';
@@ -463,7 +464,15 @@ export class App {
     switch (e.type) {
       case 'incoming':
         if (ctx.mode === 'local') return; // affiché au passage du téléphone
-        if (s.gameMode === 'fog') return; // Brouillard : aucun coup ni sort des autres, même sur ma grille (l'élimination vient de l'événement 'eliminated')
+        if (s.gameMode === 'fog') {
+          // Brouillard : aucun coup ni sort des autres, même sur ma grille (l'élimination vient de l'événement 'eliminated')
+          // Exception : mon Contre-espionnage a servi, c'est le résultat de mon propre sort
+          if (s.fogOf(e.entry) === 'full' && e.entry.result.kind === 'spell' && e.entry.result.countered) {
+            buzz(40);
+            toast(`${s.nameOf(e.entry.by)} : ${describeTurn(e.entry, s)}`, 'info', 4500);
+          }
+          return;
+        }
         buzz(40);
         toast(`${s.nameOf(e.entry.by)} : ${describeTurn(e.entry, s)}`, 'info', 4500);
         if (this.ui.tab !== 'board') this.ui.unseenIncoming = true;
@@ -482,6 +491,7 @@ export class App {
         if (!isViewer) return;
         buzz(25);
         // Le résultat d'un tir s'affiche déjà dans la carte « Ton dernier coup ».
+        if (e.entry.result.kind === 'spell' && e.entry.result.countered) toast('Contré par Contre-espionnage : ton sort n’a rien donné.', 'warn', 4500);
         if (e.entry.result.kind === 'claim') toast(`${e.entry.result.shield ? `${s.nameOf(e.entry.target)} : ` : ''}${describeTurn(e.entry, s)}`, e.entry.result.ok ? 'ok' : 'warn', 4500);
         break;
       case 'eliminated':
@@ -495,6 +505,12 @@ export class App {
         return;
       case 'spell-gained':
         if (isViewer) toast(`Nouveau sort : ${spellName(e.spell)}`, 'ok', 3500);
+        break;
+      case 'reflected':
+        // Résultat privé de mon Renvoi : affiché aussi en Brouillard (c'est l'effet de mon propre sort)
+        if (!isViewer) return;
+        buzz(25);
+        toast(`Renvoi : ${describeTurn(e.entry, s)}`, 'ok', 6000);
         break;
       case 'started': {
         if (ctx.mode === 'local') {
@@ -835,15 +851,22 @@ export class App {
 /** Texte court décrivant un coup (du point de vue de `session`, pour les noms). */
 export function describeTurn(e: TurnEntry, session?: PlayerSession): string {
   if (e.action.kind === 'pass') return session?.state.sandbox ? 'passe son tour (mode test).' : 'a pris trop de temps, le tour passe.';
+  if (isReflected(e.result)) {
+    const t = reflectText(e, (i) => session?.nameOf(i) ?? `Joueur ${i + 1}`, session?.state.me);
+    return `${t.charAt(0).toLowerCase()}${t.slice(1)}.`;
+  }
   if (e.action.kind === 'shot' && e.result.kind === 'shot' && e.result.front !== undefined) return `${frontShotText(e.action.edge, e.result.front, e.result.ghosts).replace(/^Tir de face/, 'tir de face')}.`;
-  if (e.action.kind === 'shot' && e.result.kind === 'shot') {
+  if (e.action.kind === 'shot' && e.result.kind === 'shot' && !e.result.reflected) {
     const where = sameEdge(e.action.edge, e.result.exit) ? 'revient au départ' : `ressort en ${edgeLabel(e.result.exit)}`;
     const hit = e.result.colors.length ? `touché ${e.result.colors.map((c) => COLORS[c]?.name ?? c).join(', ')}` : 'rien touché';
     const ghost = ghostNote(e.result.ghosts);
     return `tir ${edgeLabel(e.action.edge)}, ${where}, ${hit}${ghost ? `, ${ghost}` : ''}.`;
   }
   if (e.result.kind === 'claim') {
-    if (!e.result.ok) return 'déclaration fausse, tour perdu.';
+    if (!e.result.ok) {
+      if (session && isInsuredMiss(session.state.log, e.n)) return `déclaration fausse. Assurance : ${e.by === session.state.me ? 'tu rejoues' : `${session.nameOf(e.by)} rejoue`}.`;
+      return 'déclaration fausse, tour perdu.';
+    }
     if (e.result.shield && e.action.kind === 'claim') {
       const c = e.action.claim;
       const piece = `${COLORS[c.color]?.name ?? c.color} ${session?.catalog?.shapes[c.shape]?.name ?? c.shape}`;
@@ -851,6 +874,10 @@ export function describeTurn(e: TurnEntry, session?: PlayerSession): string {
     }
     if (e.result.eliminated) return 'déclaration juste, dernière pièce coulée : éliminé !';
     return RULES.correctClaimPassesTurn ? 'déclaration juste, pièce coulée ; le tour passe.' : 'déclaration juste, pièce coulée ; il rejoue.';
+  }
+  if (e.result.kind === 'spell' && e.result.countered) {
+    if (session && e.target === session.state.me) return `a lancé ${spellName(e.result.spell)} sur toi : contré, il n’a rien appris.`;
+    return 'contré par Contre-espionnage : ton sort n’a rien donné.';
   }
   if (e.result.kind === 'spell') return `sort : ${describeSpell(e, session?.catalog ?? null, undefined, session ? (i) => session.nameOf(i) : undefined, session?.state.me)}.`;
   return '';

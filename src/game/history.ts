@@ -13,7 +13,7 @@
  */
 
 import { DEFAULT_GRID_SIZE, DEFAULT_SPELL_CONFIG, DEFAULT_MODE, eliminatedAt, gridSizeOf, isListedAt, modeDef, parseMode, type FogLevel, type GameModeId, type Placement, type PieceSet } from '../engine';
-import { isPlayer, isValidPieceSet, isValidTurn, type PlayerIndex, type PublicTurn } from './protocol';
+import { isPlayer, isValidPieceSet, isValidShotOutcome, isValidTurn, type PlayerIndex, type PublicTurn, type ShotOutcome } from './protocol';
 import { PlayerSession, type KeyValueStore, type Mode, type PlayerState, type TurnEntry } from './session';
 
 export const HISTORY_KEY = 'bb.hist';
@@ -28,6 +28,8 @@ export interface HistSecret {
   s?: string;
   /** Pièce blindée dont le bouclier a été brisé à ce tour. */
   h?: string;
+  /** Renvoi : résultat privé du tir renvoyé par mon sort sur la grille du tireur (TurnEntry.reflectIn). */
+  rf?: ShotOutcome[];
 }
 
 export interface HistSnap {
@@ -95,7 +97,7 @@ function isView(v: unknown, size: number): v is HistView {
   if (!isObj(v) || !isPlacements(v.init, size) || !Array.isArray(v.snaps) || v.snaps.length > 500) return false;
   if (!v.snaps.every((s) => isObj(s) && isInt(s.k, 0, 5000) && isPlacements(s.p, size))) return false;
   if (!Array.isArray(v.rev) || !v.rev.every((r) => isObj(r) && isInt(r.n, 0, 5000) && typeof r.id === 'string')) return false;
-  if (!isObj(v.sec) || !Object.values(v.sec).every((s) => isObj(s) && (s.p === undefined || isFlat(s.p)) && (s.ps === undefined || (Array.isArray(s.ps) && s.ps.length <= 5 && s.ps.every(isFlat))) && (s.s === undefined || typeof s.s === 'string') && (s.h === undefined || typeof s.h === 'string'))) return false;
+  if (!isObj(v.sec) || !Object.values(v.sec).every((s) => isObj(s) && (s.p === undefined || isFlat(s.p)) && (s.ps === undefined || (Array.isArray(s.ps) && s.ps.length <= 5 && s.ps.every(isFlat))) && (s.s === undefined || typeof s.s === 'string') && (s.h === undefined || typeof s.h === 'string') && (s.rf === undefined || (Array.isArray(s.rf) && s.rf.length <= 5 && s.rf.every((x) => isValidShotOutcome(x, size)))))) return false;
   return isObj(v.self) && Object.values(v.self).every((x) => typeof x === 'string');
 }
 
@@ -212,13 +214,13 @@ const unflat = (a: number[]) => Array.from({ length: Math.floor(a.length / 2) },
 
 function compactSecret(e: TurnEntry): HistSecret | null {
   const sec = e.secret;
-  if (!sec) return null;
   const out: HistSecret = {};
-  if (sec.path?.length) out.p = flat(sec.path);
-  if (sec.paths && sec.paths.length > 1) out.ps = sec.paths.map(flat);
-  if (sec.sunkId) out.s = sec.sunkId;
-  if (sec.shieldId) out.h = sec.shieldId;
-  return out.p || out.ps || out.s || out.h ? out : null;
+  if (sec?.path?.length) out.p = flat(sec.path);
+  if (sec?.paths && sec.paths.length > 1) out.ps = sec.paths.map(flat);
+  if (sec?.sunkId) out.s = sec.sunkId;
+  if (sec?.shieldId) out.h = sec.shieldId;
+  if (e.reflectIn) out.rf = e.reflectIn;
+  return out.p || out.ps || out.s || out.h || out.rf ? out : null;
 }
 
 export class HistoryRecorder {
@@ -400,7 +402,7 @@ export function replaySession(game: HistGame, set: PieceSet, viewer: PlayerIndex
   const view = game.views[String(viewer)];
   const log: TurnEntry[] = game.log.slice(0, k).map((t) => {
     const c = view.sec[String(t.n)];
-    return c ? { ...t, secret: { hits: [], path: c.p ? unflat(c.p) : [], paths: c.ps ? c.ps.map(unflat) : c.p ? [unflat(c.p)] : undefined, sunkId: c.s, shieldId: c.h } } : { ...t };
+    return c ? { ...t, secret: { hits: [], path: c.p ? unflat(c.p) : [], paths: c.ps ? c.ps.map(unflat) : c.p ? [unflat(c.p)] : undefined, sunkId: c.s, shieldId: c.h }, ...(c.rf ? { reflectIn: c.rf } : {}) } : { ...t };
   });
   const state: PlayerState = {
     v: 3,

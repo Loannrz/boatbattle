@@ -85,11 +85,13 @@ export const MODES: readonly GameModeDef[] = [
       'Ta grille reste affichée comme tu l’as placée (et comme tes propres sorts l’ont changée) jusqu’à la fin de la partie : aucune pièce coulée ni fissurée.',
       'Une élimination est toujours annoncée (« X est éliminé »), sinon on ne saurait plus qui viser.',
       'Un tour passé (temps écoulé) reste visible de tous : il ne révèle rien et explique pourquoi la main change.',
+      'Une exception : le résultat de tes propres sorts te parvient quand même (Renvoi : tu vois le résultat du tir renvoyé ; Contre-espionnage : tu sais quel sort a été contré).',
       'Les effets qui te contraignent s’appliquent quand même (par exemple Diversion : tu dois viser le joueur désigné).',
       'Une pièce ajoutée (Renfort) ou ressuscitée chez un adversaire apparaît dans ton carnet, sans annonce.',
     ],
     sees: [
       'Tes propres tirs, déclarations et sorts, avec leurs résultats.',
+      'Le résultat de tes sorts te parvient même quand il vient du coup d’un autre : avec Renvoi, tu vois le résultat du tir renvoyé ; avec Contre-espionnage, tu sais quel sort a été contré.',
       '« Mon plateau » : ta grille comme tu l’as placée (et comme tes sorts l’ont changée), sans pièce coulée ni fissurée et sans aucun coup reçu.',
       'Les éliminations (y compris la tienne).',
       'Les tours passés (temps écoulé) des autres joueurs.',
@@ -197,7 +199,7 @@ export interface ModeTurn {
   by: PlayerIndex;
   target: PlayerIndex;
   action: { kind: string; spell?: string; opt?: string; edges?: unknown[] };
-  result: { kind: string; ok?: boolean; eliminated?: boolean; shield?: boolean };
+  result: { kind: string; ok?: boolean; eliminated?: boolean; shield?: boolean; countered?: boolean; reflected?: boolean };
 }
 
 /**
@@ -322,6 +324,8 @@ export function fogLevel(mode: GameModeId, e: ModeTurn, viewer: PlayerIndex): Fo
   if (mode !== 'fog') return 'full';
   if (isPass(e)) return 'full'; // un tour passé ne révèle rien et explique pourquoi la main change
   if (e.by === viewer) return 'full';
+  if (e.target === viewer && e.result.countered === true) return 'full'; // Contre-espionnage : l'avertissement du sort contré me parvient quand même
+  if (e.target === viewer && e.result.reflected === true) return 'full'; // Renvoi : le lanceur voit le résultat de son propre sort
   if (e.action.kind === 'claim' && e.result.kind === 'claim' && e.result.ok && e.result.eliminated) return 'elim';
   return 'hidden';
 }

@@ -14,6 +14,8 @@
  *   · Relais (relay) : le joueur désigné (`who`) joue juste après le lanceur ; la rotation
  *     reprend ensuite à partir de lui.
  *   · Diversion (divert) : le joueur suivant doit viser le joueur désigné (voir forcedTargetAt).
+ *   · Assurance (insurance) : ne prend pas le tour ; la prochaine déclaration fausse du lanceur
+ *     (y compris une juste refusée par Camouflage) ne lui fait pas perdre le tour (voir insuranceArmedAt).
  * - Tour passé (action `pass`, chrono écoulé) : un tour ordinaire pour la rotation, sans aucun effet
  *   sur une grille. Il avance donc la main exactement comme un tir : Gel, Saut, Double saut, Relais et
  *   Inversion en attente s'appliquent à la suite. Une obligation de Diversion qui pesait sur le joueur
@@ -35,7 +37,32 @@ export interface TurnLike {
 }
 
 /** Sort qui ne prend pas le tour de son lanceur (Gel, Tir de face) : il rejoue juste après. */
-export const keepsTurn = (e: Pick<TurnLike, 'result'>): boolean => e.result.kind === 'spell' && (e.result.spell === 'freeze' || e.result.spell === 'front');
+export const keepsTurn = (e: Pick<TurnLike, 'result'>): boolean => e.result.kind === 'spell' && (e.result.spell === 'freeze' || e.result.spell === 'front' || e.result.spell === 'insurance');
+
+/**
+ * Assurance armée pour `by` avant le tour `n` : il a lancé Assurance et aucune déclaration fausse de
+ * sa part n'a suivi (une déclaration juste, bouclier touché compris, ne la consomme pas ; une juste
+ * refusée par Camouflage apparaît fausse, donc la consomme). Calculé sur le journal public seul.
+ */
+export function insuranceArmedAt(log: readonly TurnLike[], n: number, by: number): boolean {
+  let armed = false;
+  for (let i = 0; i < n && i < log.length; i++) {
+    const e = log[i];
+    if (e.by !== by) continue;
+    if (e.result.kind === 'spell' && e.result.spell === 'insurance') armed = true;
+    else if (armed && e.result.kind === 'claim' && !e.result.ok) armed = false;
+  }
+  return armed;
+}
+
+/** Le tour `i` est une déclaration fausse couverte par une Assurance : son auteur rejoue tout de suite. */
+export function isInsuredMiss(log: readonly TurnLike[], i: number): boolean {
+  const e = log[i];
+  return !!e && e.result.kind === 'claim' && !e.result.ok && insuranceArmedAt(log, i, e.by);
+}
+
+/** Le tour `i` du journal ne fait pas passer la main (Gel, Tir de face, Assurance, déclaration fausse assurée). */
+export const keepsTurnAt = (log: readonly TurnLike[], i: number): boolean => !!log[i] && (keepsTurn(log[i]) || isInsuredMiss(log, i));
 
 export interface OrderState {
   /** Joueur qui doit jouer maintenant. */
@@ -80,6 +107,7 @@ export function orderAt(first: PlayerIndex, log: readonly TurnLike[], n: number,
   let skips = 0; // joueurs suivants qui sautent leur tour (Saut, Double saut)
   const frozen = new Set<PlayerIndex>(); // joueurs qui sautent leur prochain tour (Gel)
   let relayTo: PlayerIndex | null = null;
+  const insured = new Set<PlayerIndex>(); // joueurs dont l'Assurance est armée
 
   const stepAlive = (from: PlayerIndex): PlayerIndex => {
     let c = from;
@@ -128,6 +156,9 @@ export function orderAt(first: PlayerIndex, log: readonly TurnLike[], n: number,
           continue; // ne prend pas le tour
         case 'front':
           continue; // Tir de face : ne prend pas le tour (le lanceur tire juste après)
+        case 'insurance':
+          insured.add(e.by);
+          continue; // Assurance : ne prend pas le tour
         case 'skip':
           skips += 1;
           break;
@@ -142,6 +173,8 @@ export function orderAt(first: PlayerIndex, log: readonly TurnLike[], n: number,
           break;
       }
     }
+    // Déclaration fausse assurée : l'Assurance est consommée et le joueur rejoue (la main ne passe pas).
+    if (r.kind === 'claim' && !r.ok && insured.delete(e.by)) continue;
     // Un tour passé (r.kind === 'pass') n'est jamais « gardé » : la main passe toujours.
     const keep = !rules.correctClaimPassesTurn && r.kind === 'claim' && r.ok === true;
     if (!keep) cur = advance(cur);
@@ -157,13 +190,13 @@ export function attackerAt(first: PlayerIndex, log: readonly TurnLike[], n: numb
 /**
  * Diversion : si le dernier tour joué par un AUTRE joueur est un sort « divert » désignant
  * un joueur encore en jeu différent de l'attaquant du tour n, ce dernier doit viser ce joueur.
- * Les Gels lancés entre-temps par l'attaquant (qui lui font rejouer) ne lèvent pas l'obligation.
+ * Les Gels (et Assurances, déclarations fausses assurées) de l'attaquant (qui lui font rejouer) ne lèvent pas l'obligation.
  */
 export function forcedTargetAt(first: PlayerIndex, log: readonly TurnLike[], n: number, players: number, rules: Rules = RULES): PlayerIndex | null {
   if (n === 0 || n > log.length) return null;
   const attacker = attackerAt(first, log, n, rules, players);
   let k = n - 1;
-  while (k >= 0 && log[k].by === attacker && keepsTurn(log[k])) k--;
+  while (k >= 0 && log[k].by === attacker && keepsTurnAt(log, k)) k--;
   if (k < 0) return null;
   const prev = log[k];
   if (prev.by === attacker || prev.result.kind !== 'spell' || prev.result.spell !== 'divert' || typeof prev.action.who !== 'number') return null;

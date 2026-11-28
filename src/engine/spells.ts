@@ -83,6 +83,10 @@ export const SPELLS: readonly SpellDef[] = [
   { id: 'relay', name: 'Relais', desc: 'Le joueur que tu désignes joue juste après toi, puis la rotation reprend à partir de lui.', target: 'own', param: 'player', visibility: 'public', minPlayers: 3 },
   { id: 'divert', name: 'Diversion', desc: 'Le joueur suivant est obligé de viser le joueur que tu désignes (si celui-ci est encore en jeu et n’est pas le joueur suivant lui-même).', target: 'own', param: 'player', visibility: 'public', minPlayers: 3 },
   { id: 'silenceall', name: 'Silence général', desc: 'Aucun de tes adversaires ne pourra lancer de sort à son prochain tour.', target: 'own', param: 'none', visibility: 'public', minPlayers: 3 },
+  { id: 'insurance', name: 'Assurance', desc: 'Ne prend pas ton tour. Ta prochaine déclaration fausse, sur n’importe quelle cible, ne te fait pas perdre ton tour : tu rejoues tout de suite. Une déclaration juste ne l’utilise pas.', target: 'own', param: 'none', visibility: 'public' },
+  // ---- sort secret ajouté après coup (existe à partir de 2 joueurs) ----
+  { id: 'counterspy', name: 'Contre-espionnage', desc: 'Le prochain sort privé qu’un adversaire lance sur toi ne donne rien : il n’apprend rien, ne vole ni ne détruit rien, et tu sais lequel il a lancé.', target: 'self', param: 'none', visibility: 'secret' },
+  { id: 'reflect', name: 'Renvoi', desc: 'Le prochain tir reçu ne traverse pas ta grille : il repart des mêmes bords sur la grille du tireur. Toi seul vois le résultat, le tireur perd son tour. Marche contre tous les tirs : simple, de face, Double tir, Salve, Rafale.', target: 'self', param: 'none', visibility: 'secret' },
 ];
 
 export const SPELL_IDS: readonly string[] = SPELLS.map((s) => s.id);
@@ -146,8 +150,8 @@ export function sanitizeSpellConfig(x: unknown): SpellConfig | null {
   return { enabled: o.enabled, everyTurns: o.everyTurns as number, onSink: o.onSink, pool };
 }
 
-/** Sorts ajoutés depuis les premiers réglages enregistrés (sans liste `known`) : Tir de face, Mouchard. */
-export const SPELLS_SINCE_LEGACY: readonly string[] = ['front', 'snitch'];
+/** Sorts ajoutés depuis les premiers réglages enregistrés (sans liste `known`) : Tir de face, Mouchard, Renvoi. */
+export const SPELLS_SINCE_LEGACY: readonly string[] = ['front', 'snitch', 'reflect', 'counterspy', 'insurance'];
 
 /**
  * Réglages lus de ce téléphone : les sorts NOUVEAUX (inconnus de la liste `known` enregistrée avec

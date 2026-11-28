@@ -63,12 +63,27 @@ function shadesAt(g: HistGame, owner: PlayerIndex, k: number): EdgeShade[] {
   const multi = g.names.length > 2;
   const fog = fogActive(g);
   g.log.slice(0, k).forEach((e, i) => {
+    const last = i === k - 1;
+    // Renvoi : le tir de `owner` repart sur sa grille, comme un tir du lanceur du Renvoi (connu de lui seul)
+    const rf = e.by === owner && e.target !== owner ? g.views[String(e.target)]?.sec[String(e.n)]?.rf : undefined;
+    if (rf && (!fog || e.target === g.me)) {
+      const color = multi && !fog && !(g.mode !== 'local' && e.target === g.me) ? playerColor(e.target) : undefined;
+      const edges = e.action.kind === 'shot' ? [e.action.edge] : e.action.kind === 'spell' ? (e.action.edges ?? []) : [];
+      rf.forEach((sh, j) => {
+        const edge = edges[j];
+        if (!edge) return;
+        const dist = sh.front?.dist;
+        if (dist) out.push({ edge, kind: last ? 'front-last' : 'front', dist, color });
+        else if (sameEdge(edge, sh.exit)) out.push({ edge, kind: last ? 'both-last' : 'in', color });
+        else out.push({ edge, kind: last ? 'in-last' : 'in', color }, { edge: sh.exit, kind: last ? 'out-last' : 'out', color });
+      });
+      return;
+    }
     if (e.target !== owner || e.by === owner) return;
     if (!shotKnown(g, e)) return; // Brouillard : seulement mes tirs
-    const last = i === k - 1;
     const color = multi && !fog && !(g.mode !== 'local' && e.by === g.me) ? playerColor(e.by) : undefined; // Brouillard : pas d'auteur
     const shots: { edge: Edge; exit: Edge; dist?: number }[] = [];
-    if (e.action.kind === 'shot' && e.result.kind === 'shot') shots.push({ edge: e.action.edge, exit: e.result.exit, dist: e.result.front?.dist });
+    if (e.action.kind === 'shot' && e.result.kind === 'shot' && !e.result.reflected) shots.push({ edge: e.action.edge, exit: e.result.exit, dist: e.result.front?.dist });
     else if (e.action.kind === 'spell' && e.result.kind === 'spell' && e.result.shots && e.action.edges) {
       const edges = e.action.edges;
       e.result.shots.forEach((sh, j) => edges[j] && shots.push({ edge: edges[j], exit: sh.exit }));

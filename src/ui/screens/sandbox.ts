@@ -125,7 +125,7 @@ function robotCard(app: App, sb: Sandbox, me: PlayerSession, k: PlayerIndex): HT
   const allPaths = viewed?.secret?.paths?.length ? viewed.secret.paths : viewed?.secret?.path?.length ? [viewed.secret.path] : [];
   const paths = allPaths.filter((p) => p.length).map((points) => ({ points }));
   const shades: EdgeShade[] = [];
-  if (viewed && viewed.action.kind === 'shot' && viewed.result.kind === 'shot') {
+  if (viewed && viewed.action.kind === 'shot' && viewed.result.kind === 'shot' && !viewed.result.reflected) {
     if (sameEdge(viewed.action.edge, viewed.result.exit)) shades.push({ edge: viewed.action.edge, kind: 'both-last' });
     else shades.push({ edge: viewed.action.edge, kind: 'in-last' }, { edge: viewed.result.exit, kind: 'out-last' });
   }

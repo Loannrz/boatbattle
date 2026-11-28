@@ -63,6 +63,6 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
     // themes.css est lu en texte brut (?raw) par src/ui/themes.test.ts ; Vitest vide les CSS par défaut.
-    css: { include: [/themes\.css/] },
+    css: { include: [/themes\.css/, /reveal\.css/] },
   },
 });

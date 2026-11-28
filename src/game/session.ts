@@ -18,11 +18,12 @@
 
 import { RULES } from '../config/rules';
 import { SPELL_IDS, spellsFor } from '../engine/spells';
-import { isValidAction, isValidResult, isValidSpellAction, SHUFFLE_MAX } from './protocol';
+import { isReflectableAction, isReflected, isValidAction, isValidResult, isValidSpellAction, SHUFFLE_MAX, type ShotOutcome } from './protocol';
 import {
   MAX_PLAYERS,
   alivePlayersAt,
-  keepsTurn,
+  keepsTurnAt,
+  insuranceArmedAt,
   attackerAt,
   orderAt,
   buildGrid,
@@ -123,6 +124,16 @@ export interface TurnEntry extends PublicTurn {
     /** Pièce blindée dont le bouclier vient d'être brisé (déclaration juste, pièce pas coulée). */
     shieldId?: string;
   };
+  /**
+   * Renvoi, chez le lanceur du Renvoi (cible du tour) : résultat privé du tir renvoyé sur la grille du
+   * tireur, reçu de lui (un résultat par laser). Absent tant qu'il n'est pas arrivé. Jamais envoyé.
+   */
+  reflectIn?: ShotOutcome[];
+  /**
+   * Renvoi, chez le tireur : résultat de son tir renvoyé sur sa propre grille, calculé une fois et gardé
+   * pour le renvoyer au lanceur (reconnexion). Jamais affiché au tireur, jamais envoyé à un autre.
+   */
+  reflectOut?: ShotOutcome[];
 }
 
 /** Une pièce ajoutée par Renfort est une copie : elle est blindée si la ligne du jeu qu'elle copie l'est. */
@@ -189,7 +200,7 @@ export interface PlayerState {
   /** Un sort Silence m'empêche de lancer un sort jusqu'à ma prochaine action. */
   silenced: boolean;
   /** Effets en attente sur le prochain tir reçu. */
-  fx: { fog: boolean; decoy: boolean; camouflage?: boolean };
+  fx: { fog: boolean; decoy: boolean; camouflage?: boolean; counterspy?: boolean; reflect?: boolean };
   /** Mode test (bac à sable local) : jamais sauvegardé ni enregistré ; le robot peut passer son tour. */
   sandbox?: boolean;
   /** Mes pièces ressuscitées (n = numéro du tour où j'ai lancé le sort). */
@@ -217,6 +228,8 @@ export type SessionEvent =
   /** Réaction émoji reçue (ou envoyée par moi, pour confirmation) : éphémère, hors journal. */
   | { type: 'emote'; from: PlayerIndex; id: number }
   | { type: 'eliminated'; player: PlayerIndex }
+  /** Renvoi : le résultat privé de mon Renvoi est arrivé (entry.reflectIn). */
+  | { type: 'reflected'; entry: TurnEntry }
   | { type: 'error'; message: string };
 
 export interface KeyValueStore {
@@ -293,7 +306,7 @@ export function minAliveFor(id: string): number {
 
 /** Résultat public d'un tir : bord de sortie, couleurs touchées et, s'il y en a, nombre de fantômes traversés. */
 function shotResult(shot: { exit: Edge; colors: string[]; ghosts?: number; front?: { color: string; dist: number } | null }): Result {
-  const out: Extract<Result, { kind: 'shot' }> = shot.ghosts ? { kind: 'shot', exit: shot.exit, colors: shot.colors, ghosts: shot.ghosts } : { kind: 'shot', exit: shot.exit, colors: shot.colors };
+  const out: Extract<Result, { kind: 'shot'; exit: Edge }> = shot.ghosts ? { kind: 'shot', exit: shot.exit, colors: shot.colors, ghosts: shot.ghosts } : { kind: 'shot', exit: shot.exit, colors: shot.colors };
   if (shot.front !== undefined) out.front = shot.front; // Tir de face : null = rien touché
   return out;
 }
@@ -1199,6 +1212,12 @@ export class PlayerSession {
     return null;
   }
 
+  /** Mon Assurance est-elle armée (lancée, pas encore suivie d'une déclaration fausse de ma part) ? */
+  get insuranceArmed(): boolean {
+    const s = this.state;
+    return insuranceArmedAt(s.log, s.log.length, s.me);
+  }
+
   /** Mon tir de face est-il armé (Tir de face lancé juste avant, dans ce tour) ? */
   get frontArmed(): boolean {
     const s = this.state;
@@ -1229,7 +1248,6 @@ export class PlayerSession {
     if (own) target = s.me;
     else if (this.targetBlocked(target)) return false;
     const n = s.log.length;
-    s.silenced = false;
     if (own) {
       const entry = this.resolveOwn(n, action);
       s.log.push(entry);
@@ -1396,6 +1414,9 @@ export class PlayerSession {
         // Affichage seulement : ne touche ni au journal, ni au tour, ni au chrono, et rien n'est sauvegardé.
         if (from < s.players.length && this.emoteRecvLimit.allow(from)) this.emit({ type: 'emote', from, id: msg.id });
         return;
+      case 'reflect':
+        this.onReflect(msg.n, from, msg.shots);
+        return;
     }
   }
 
@@ -1514,6 +1535,8 @@ export class PlayerSession {
     // Celui qui me parle a du retard : je lui envoie la suite sans qu'il la demande.
     const theyLag = theirLen < s.log.length && !msg.ask;
     if (msg.ask || needMore || theyLag) this.sendSync(from, needMore && !msg.ask);
+    // Renvoi : je renvoie à son lanceur le résultat privé de mes tirs renvoyés (il ignore ce qu'il a déjà).
+    this.resendReflects(from, theirLen);
     // Un tour que seul un autre joueur peut me donner : je le lui demande.
     if (stalled) {
       const who = stalled.target === s.me ? stalled.by : this.authorityOf(stalled);
@@ -1577,6 +1600,7 @@ export class PlayerSession {
       if (minAliveFor(def.id) > alive.length) return 'sort sans effet avec si peu de joueurs en jeu';
       if (def.id === 'freeze' && this.frozenAt(n).includes(turn.target)) return 'joueur déjà gelé';
       if (def.id === 'front' && frontArmedAt(s.log, n, turn.by)) return 'Tir de face déjà armé';
+      if (def.id === 'insurance' && insuranceArmedAt(s.log, n, turn.by)) return 'Assurance déjà active';
       if (def.param === 'player') {
         const who = turn.action.who;
         if (who === undefined || who === turn.by || who >= this.playerCount || !alive.includes(who)) return 'joueur désigné invalide';
@@ -1584,6 +1608,12 @@ export class PlayerSession {
     }
     // Tir de face : seulement juste après un Tir de face lancé par le même joueur, dans ce tour
     if (turn.action.kind === 'shot' && turn.action.front && !frontArmedAt(s.log, n, turn.by)) return 'tir de face sans sort armé';
+    // Renvoi : seulement un tir, seulement si le sort existe dans la partie et si la cible a pu l'armer
+    if (isReflected(turn.result)) {
+      if (!isReflectableAction(turn.action)) return 'Renvoi sur autre chose qu’un tir';
+      if (!s.spellCfg.enabled || !this.spellPool.includes('reflect')) return 'Renvoi absent de la partie';
+      if (!this.reflectPossibleAt(turn.target, n)) return 'Renvoi sans sort secret lancé avant';
+    }
     // Munitions limitées : le Tir de face compte pour 1 tir (comme spellBlocked)
     if (turn.action.kind === 'spell' && turn.action.spell === 'front' && s.gameMode === 'ammo' && ammoLeft(s.log, turn.by, this.gridSize) < 1) return 'plus assez de munitions';
     // Règles du mode de jeu
@@ -1660,6 +1690,7 @@ export class PlayerSession {
       const entry: TurnEntry = { n: turn.n, by: turn.by, target: turn.target, action: turn.action, result: turn.result };
       s.log.push(entry);
       this.afterMine(entry);
+      if (isReflected(entry.result)) this.reflectBack(entry); // Renvoi : mon tir repart sur MA grille
       if (s.pending?.n === turn.n) {
         s.pending = null;
         this.emit({ type: 'outcome', entry });
@@ -1757,6 +1788,7 @@ export class PlayerSession {
     const sunk = this.mySunk;
     const target = s.me;
     if (action.kind === 'pass') return { n, by, target: by, action, result: { kind: 'pass' } };
+    if (action.kind === 'shot' && this.takeReflect(action)) return { n, by, target, action, result: { kind: 'shot', reflected: true } }; // Renvoi (tirs multiples : resolveSpell)
     if (action.kind === 'shot') {
       const shot = action.front ? this.fireFront(action.edge, sunk) : this.fire([action.edge], sunk);
       return { n, by, target, action, result: shotResult(shot.shots[0]), secret: { hits: shot.hits, path: shot.paths[0], paths: shot.paths } };
@@ -1852,7 +1884,9 @@ export class PlayerSession {
   /** Lanceur : la réponse du Mouchard doit être présente et désigner le vrai dernier sort secret de la cible. */
   private snitchError(turn: PublicTurn): string | null {
     const r = turn.result;
-    if (r.kind !== 'spell' || r.spell !== 'snitch') return null;
+    if (r.kind !== 'spell') return null;
+    if (r.countered) return this.lastSelfTurn(turn.target, turn.n) === null ? 'Contre-espionnage : la cible n’a lancé aucun sort secret' : null;
+    if (r.spell !== 'snitch') return null;
     if (r.last === undefined) return 'Mouchard : réponse sans résultat';
     const expected = this.lastSelfTurn(turn.target, turn.n);
     if (r.last === null) return expected === null ? null : 'Mouchard : la cible a bien lancé un sort secret';
@@ -1868,6 +1902,11 @@ export class PlayerSession {
     const grid = buildGrid(s.placement, cat, RULES.sunkPiecesAreRemoved ? sunk : new Set<string>());
     const size = cat.size;
     const done = (r: Omit<SpellResult, 'kind' | 'spell'>, secret?: TurnEntry['secret']): TurnEntry => ({ n, by, target, action: a, result: { kind: 'spell', spell: a.spell, ...r }, secret });
+    const sdef = spellDef(a.spell);
+    if (s.fx.counterspy && sdef?.target === 'opp' && sdef.visibility === 'private') {
+      s.fx.counterspy = false; // Contre-espionnage : le sort privé ne donne rien (rien volé, détruit ni mis sous silence), l'effet est consommé
+      return done({ countered: true });
+    }
     const scan = (cells: { r: number; c: number }[]) => done({ count: occupiedCells(grid, cells).length, colors: colorsIn(grid, cat, cells) });
     switch (a.spell) {
       case 'reveal': {
@@ -1900,6 +1939,7 @@ export class PlayerSession {
       case 'double':
       case 'salve':
       case 'rafale': {
+        if (this.takeReflect(a)) return done({ reflected: true });
         const shot = this.fire(a.edges ?? [], sunk);
         return done({ shots: shot.shots }, { hits: shot.hits, path: shot.paths[0] ?? [], paths: shot.paths });
       }
@@ -1976,14 +2016,19 @@ export class PlayerSession {
   private afterMine(entry: TurnEntry): void {
     const s = this.state;
     const cfg = s.spellCfg;
+    const lastIdx = s.log.length - 1;
+    const keeps = s.log[lastIdx] === entry && keepsTurnAt(s.log, lastIdx);
+    if (!keeps) s.silenced = false; // le Silence ne dure que jusqu'à la fin de mon tour : un coup qui garde la main ne le lève pas
     if (cfg.enabled && !isPass(entry)) {
-      const mine = s.log.filter((e) => e.by === s.me && !isPass(e) && !keepsTurn(e)).length; // ni un tour passé, ni Gel / Tir de face (ils ne prennent pas le tour)
-      if (cfg.everyTurns > 0 && mine % cfg.everyTurns === 0) this.gain();
-      if (s.gameMode === 'rain' && mine % MODE_PARAMS.rainEvery === 0) this.gain(); // Pluie de sorts : un sort de plus tous les N de mes tours
+      const mine = s.log.filter((e, i) => e.by === s.me && !isPass(e) && !keepsTurnAt(s.log, i)).length; // ni un tour passé, ni Gel / Tir de face / Assurance / déclaration fausse assurée (ils ne prennent pas le tour)
+      // Gel, Tir de face, Assurance, déclaration fausse assurée : le compte n'a pas bougé, pas de sort gagné « à ce tour » une seconde fois.
+      const free = keeps;
+      if (!free && cfg.everyTurns > 0 && mine % cfg.everyTurns === 0) this.gain();
+      if (!free && s.gameMode === 'rain' && mine % MODE_PARAMS.rainEvery === 0) this.gain(); // Pluie de sorts : un sort de plus tous les N de mes tours
       if (cfg.onSink && entry.result.kind === 'claim' && entry.result.ok && !entry.result.shield) this.gain(); // un bouclier brisé ne coule rien
     }
     const r = entry.result;
-    if (r.kind !== 'spell') return;
+    if (r.kind !== 'spell' || r.countered) return; // contré : aucune information à noter
     if (r.spell === 'steal' && r.got && SPELL_IDS.includes(r.got)) s.spells.push(r.got);
     const who = String(entry.target);
     const notes = this.notesFor(entry.target);
@@ -2020,6 +2065,7 @@ export class PlayerSession {
       if (this.aliveOpponents.length === 0) return 'Plus personne à viser.';
       if (s.gameMode === 'ammo' && ammoLeft(s.log, s.me, this.gridSize) < 1) return 'Pas assez de munitions : le tir de face compte pour 1 tir.';
     }
+    if (id === 'insurance' && this.insuranceArmed) return 'Assurance déjà active.';
     if (def.param === 'player' && this.whoChoices(id).length === 0) return 'Aucun joueur à désigner utilement.';
     if (s.gameMode === 'ammo' && laserCostOfSpell(id) > ammoLeft(s.log, s.me, this.gridSize)) return `Pas assez de munitions : ce sort tire ${laserCostOfSpell(id)} lasers.`;
     return null;
@@ -2171,6 +2217,9 @@ export class PlayerSession {
       case 'camouflage':
         s.fx.camouflage = true;
         return true;
+      case 'counterspy':
+        s.fx.counterspy = true; // comme Brume : on peut le relancer pendant qu'il est armé (aucun refus, l'effet reste armé une seule fois)
+        return true;
       case 'pivot': {
         const sunk = this.mySunk;
         const alive = s.placement.filter((p) => !sunk.has(p.pieceId));
@@ -2188,8 +2237,97 @@ export class PlayerSession {
         this.gain();
         this.gain();
         return true;
+      case 'reflect':
+        // Comme Brume : le relancer pendant qu'il est armé est permis, mais ne cumule pas.
+        s.fx.reflect = true;
+        return true;
     }
     return false;
+  }
+
+  // ---------- Renvoi ----------
+
+  /**
+   * Mon Renvoi est armé et cette action est un tir (simple, de face, Double tir, Salve, Rafale) : il est
+   * consommé, ma grille n'est pas touchée (ma Brume et mon Leurre restent armés).
+   */
+  private takeReflect(action: Action): boolean {
+    const fx = this.state.fx;
+    if (!fx.reflect || !isReflectableAction(action)) return false;
+    fx.reflect = false;
+    return true;
+  }
+
+  /**
+   * Le journal permet-il un tir renvoyé par `owner` au tour n ? Il faut un sort secret de `owner` (pas un
+   * tour passé) après le dernier tir renvoyé par lui. Les autres ne savent pas quel sort secret c'était :
+   * c'est la seule vérification possible.
+   */
+  private reflectPossibleAt(owner: PlayerIndex, n: number): boolean {
+    const log = this.state.log;
+    for (let i = Math.min(n, log.length) - 1; i >= 0; i--) {
+      const e = log[i];
+      if (e.target === owner && e.by !== owner && isReflected(e.result)) return false;
+      if (e.by === owner && e.action.kind === 'spell' && e.action.spell === 'self' && !isPass(e)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Tireur : mon tir a été renvoyé. Il repart des mêmes bords sur MA grille (ma Brume et mon Leurre
+   * s'appliquent et sont consommés ; mon propre Renvoi ne joue pas, ce n'est pas un tir reçu). Le résultat
+   * est calculé une seule fois, gardé dans le tour, et envoyé au seul lanceur du Renvoi.
+   */
+  private reflectBack(entry: TurnEntry): void {
+    if (entry.reflectOut || !this.catalog) return;
+    const a = entry.action;
+    const sunk = this.mySunk;
+    let shots: ShotOutcome[];
+    if (a.kind === 'shot') shots = (a.front ? this.fireFront(a.edge, sunk) : this.fire([a.edge], sunk)).shots;
+    else if (a.kind === 'spell' && a.edges?.length) shots = this.fire(a.edges, sunk).shots;
+    else return;
+    entry.reflectOut = shots.map((x) => ({ ...x }));
+    this.send({ t: 'reflect', n: entry.n, shots: entry.reflectOut }, entry.target);
+  }
+
+  /** Tireur : renvoie à `to` les résultats privés de mes tirs renvoyés par lui (après une reconnexion). */
+  private resendReflects(to: PlayerIndex, theirLen: number): void {
+    for (const e of this.state.log) {
+      if (e.n >= theirLen) break; // il n'a pas encore ce tour : il l'aura avec la suite du journal
+      if (e.by === this.state.me && e.target === to && e.reflectOut) this.send({ t: 'reflect', n: e.n, shots: e.reflectOut }, to);
+    }
+  }
+
+  /**
+   * Lanceur du Renvoi : résultat privé reçu du tireur. Accepté seulement pour un tour qui vise ma grille,
+   * joué par cet expéditeur, au résultat public « renvoyé », avec un résultat par laser (Tir de face :
+   * couleur et distance, sinon sortie et couleurs) et des couleurs du jeu. Le premier reçu fait foi.
+   */
+  private onReflect(n: number, from: PlayerIndex, shots: ShotOutcome[]): void {
+    const e = this.state.log[n];
+    if (!e) return; // tour pas encore joué chez moi : le tireur le renverra à la resynchronisation
+    const err = this.reflectError(e, from, shots);
+    if (err) {
+      this.emit({ type: 'error', message: `Résultat de Renvoi incohérent reçu de ${this.nameOf(from)} (${err}) : ignoré.` });
+      return;
+    }
+    if (e.reflectIn) return; // déjà reçu (renvoi après une reconnexion)
+    e.reflectIn = shots;
+    this.emit({ type: 'reflected', entry: e });
+    this.changed();
+  }
+
+  private reflectError(e: TurnEntry, from: PlayerIndex, shots: ShotOutcome[]): string | null {
+    if (e.target !== this.state.me || e.by !== from || !isReflected(e.result)) return 'aucun tir renvoyé par toi à ce tour';
+    const a = e.action;
+    const lasers = a.kind === 'shot' ? 1 : a.kind === 'spell' ? (a.edges?.length ?? 0) : 0;
+    if (shots.length !== lasers) return 'nombre de résultats différent du nombre de lasers';
+    const front = a.kind === 'shot' && a.front === true;
+    if (shots.some((x) => (x.front !== undefined) !== front)) return front ? 'Tir de face sans couleur ni distance' : 'résultat de face pour un tir ordinaire';
+    const palette = new Set((this.catalog?.pieces ?? []).map((p) => p.color));
+    if (shots.some((x) => x.colors.some((c) => !palette.has(c)) || (x.front && !palette.has(x.front.color)))) return 'couleur absente du jeu';
+    if (e.reflectIn && JSON.stringify(e.reflectIn) !== JSON.stringify(shots)) return 'résultat différent du premier reçu';
+    return null;
   }
 }
 

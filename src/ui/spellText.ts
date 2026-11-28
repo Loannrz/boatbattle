@@ -2,6 +2,7 @@
 
 import { COLORS } from '../config/pieces';
 import { COL_LABELS, cellLabel, edgeLabel, spellDef, type Catalog, type Edge, type PlayerIndex } from '../engine';
+import type { Action, ShotOutcome } from '../game/protocol';
 import type { TurnEntry } from '../game/session';
 
 export function spellName(id: string): string {
@@ -34,6 +35,35 @@ export function frontShotText(edge: Edge, front: { color: string; dist: number }
   return `Tir de face en ${edgeLabel(edge)} : ${frontResultText(front, ghosts)}`;
 }
 
+/** Bords d'entrée d'un tir (un par laser) : tir simple ou tir multiple. */
+export function shotEdges(a: Action): Edge[] {
+  return a.kind === 'shot' ? [a.edge] : a.kind === 'spell' ? (a.edges ?? []) : [];
+}
+
+/** Résultat privé d'un tir renvoyé, laser par laser : « H3 → D bas (rouge) » ou « Tir de face en H3 : rouge à 3 cases ». */
+export function reflectShotsText(edges: Edge[], shots: ShotOutcome[]): string {
+  return shots
+    .map((s, i) => {
+      const edge = edges[i] ?? s.exit;
+      if (s.front !== undefined) return frontShotText(edge, s.front, s.ghosts);
+      return `${edgeLabel(edge)} → ${edgeLabel(s.exit)} (${[s.colors.length ? s.colors.map(colorName).join(', ') : s.ghosts ? '' : 'rien', ghostNote(s.ghosts)].filter(Boolean).join(', ')})`;
+    })
+    .join(' · ');
+}
+
+/**
+ * Tir renvoyé par Renvoi, selon qui regarde (`me`) : le lanceur du Renvoi (la cible du tour) voit le
+ * résultat sur la grille du tireur ; le tireur et les autres voient seulement que le tir a été renvoyé.
+ */
+export function reflectText(e: TurnEntry, nameOf: (i: PlayerIndex) => string, me?: PlayerIndex): string {
+  if (me === e.target) {
+    const head = `Tir de ${nameOf(e.by)} renvoyé sur sa grille`;
+    return e.reflectIn ? `${head} : ${reflectShotsText(shotEdges(e.action), e.reflectIn)}` : `${head}, résultat en attente`;
+  }
+  if (me === e.by) return `Tir renvoyé par ${nameOf(e.target)} : seul ${nameOf(e.target)} voit le résultat`;
+  return `Tir renvoyé par ${nameOf(e.target)}`;
+}
+
 /**
  * Description courte d'un tour « sort ». `selfSpell` = sort secret lancé par moi (connu de
  * moi seul). `nameOf` donne le nom d'un joueur (Relais, Diversion, sort privé masqué).
@@ -44,6 +74,11 @@ export function describeSpell(e: TurnEntry, catalog: Catalog | null, selfSpell?:
   if (a.kind !== 'spell' || r.kind !== 'spell') return '';
   const cells = (n: number | undefined) => plural(n ?? 0, 'case occupée', 'cases occupées');
   const who = (i: PlayerIndex | undefined) => (i === undefined ? '?' : nameOf ? nameOf(i) : `Joueur ${i + 1}`);
+  if (r.countered) {
+    // Contre-espionnage de la cible : le lanceur ne sait rien de plus, la cible sait quel sort est tombé dans le piège
+    if (me !== undefined && e.target === me) return `${who(e.by)} a lancé ${spellName(r.spell)} sur toi : contré, il n’a rien appris`;
+    return `Contré par Contre-espionnage : ton sort n’a rien donné (${spellName(r.spell)})`;
+  }
   switch (r.spell) {
     case 'self':
       if (a.opt === 'pass') return 'Passe son tour (plus de munitions)';
@@ -71,6 +106,7 @@ export function describeSpell(e: TurnEntry, catalog: Catalog | null, selfSpell?:
     case 'double':
     case 'salve':
     case 'rafale': {
+      if (r.reflected) return `${spellName(r.spell)} : ${reflectText(e, who, me).replace(/^T/, 't')}`;
       const shots = (r.shots ?? []).map((s, i) => `${edgeLabel(a.edges?.[i] ?? s.exit)} → ${edgeLabel(s.exit)} (${[s.colors.length ? s.colors.map(colorName).join(', ') : s.ghosts ? '' : 'rien', ghostNote(s.ghosts)].filter(Boolean).join(', ')})`);
       return `${spellName(r.spell)} : ${shots.join(' · ')}`;
     }
@@ -130,6 +166,8 @@ export function describeSpell(e: TurnEntry, catalog: Catalog | null, selfSpell?:
       return `Diversion : le joueur suivant doit viser ${who(a.who)}`;
     case 'silenceall':
       return 'Silence général : aucun adversaire ne peut lancer de sort à son prochain tour';
+    case 'insurance':
+      return me !== undefined && e.by === me ? 'Assurance : ta prochaine déclaration fausse ne te coûtera pas ton tour' : `${who(e.by)} a pris une Assurance : sa prochaine déclaration fausse ne lui coûtera pas son tour`;
     default:
       return spellName(r.spell);
   }

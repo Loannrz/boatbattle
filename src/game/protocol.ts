@@ -32,8 +32,11 @@ import { isEmoteId } from './emotes';
 
 export type { PlayerIndex };
 
-/** 6 : taille de grille réglable (champ `gridSize` du jeu de pièces, positions validées selon la taille). */
-export const PROTOCOL_VERSION = 6;
+/**
+ * 6 : taille de grille réglable (champ `gridSize` du jeu de pièces, positions validées selon la taille).
+ * 7 : Renvoi (résultat public `reflected: true` d'un tir, message privé `reflect` du tireur au lanceur).
+ */
+export const PROTOCOL_VERSION = 7;
 
 /** Tempête : nombre maximum de pièces déplacées (dans l'empreinte : changer la valeur change les règles). */
 export const SHUFFLE_MAX = 3;
@@ -91,6 +94,10 @@ export interface SpellResult {
   got?: string | null;
   /** Mouchard : dernier sort secret lancé par le joueur visé (`n` = numéro du tour, à partir de 0 ; `spell: 'unknown'` si la cible a perdu son nom), ou null s'il n'en a lancé aucun. Obligatoire pour ce sort. */
   last?: { spell: string; n: number } | null;
+  /** Contre-espionnage de la cible : le sort privé n'a rien donné (aucun autre champ de résultat). Jamais pour un tir ni un sort public. */
+  countered?: true;
+  /** Renvoi (Double tir, Salve, Rafale) : tirs renvoyés sur la grille du tireur, sans `shots` publics. */
+  reflected?: true;
 }
 
 /** Ce que fait un joueur en ce moment (information éphémère, jamais sauvegardée). */
@@ -106,14 +113,24 @@ export type Action =
   | { kind: 'shot'; edge: Edge; front?: true }
   | { kind: 'claim'; claim: Claim } | SpellAction | { kind: 'pass' };
 
+/**
+ * Résultat d'un laser : bord de sortie, couleurs touchées, fantômes traversés.
+ * `front` (seulement pour un Tir de face) : première pièce rencontrée, par sa couleur et sa distance en
+ * cases depuis le bord d'entrée (1 = première case), ou null = rien touché. Alors `colors` est vide ;
+ * `exit` n'est pas annoncé quand une pièce est touchée (il vaut le bord d'entrée) et vaut le bord
+ * opposé quand rien n'est touché.
+ */
+export interface ShotOutcome {
+  exit: Edge;
+  colors: string[];
+  ghosts?: number;
+  front?: { color: string; dist: number } | null;
+}
+
 export type Result =
-  /**
-   * `front` (seulement pour un Tir de face) : première pièce rencontrée, par sa couleur et sa distance en
-   * cases depuis le bord d'entrée (1 = première case), ou null = rien touché. Alors `colors` est vide ;
-   * `exit` n'est pas annoncé quand une pièce est touchée (il vaut le bord d'entrée) et vaut le bord
-   * opposé quand rien n'est touché.
-   */
-  | { kind: 'shot'; exit: Edge; colors: string[]; ghosts?: number; front?: { color: string; dist: number } | null }
+  | ({ kind: 'shot'; reflected?: undefined } & ShotOutcome)
+  /** Renvoi : le tir n'a pas traversé la grille visée, il est rejoué sur celle du tireur. Aucun résultat public. */
+  | { kind: 'shot'; reflected: true; exit?: undefined; colors?: undefined; ghosts?: undefined; front?: undefined }
   /** `shield` : pièce blindée touchée pour la première fois (juste, mais pas coulée). */
   | { kind: 'claim'; ok: boolean; eliminated?: boolean; shield?: boolean }
   | { kind: 'pass' }
@@ -186,7 +203,12 @@ export type Message =
   /** Réaction émoji (éphémère, hors journal) : index dans EMOTES, jamais du texte. Relayée par l'hôte. */
   | { t: 'emote'; id: number }
   /** Hôte, dans le salon : nouvelle place d'un invité. */
-  | { t: 'assign'; you: PlayerIndex };
+  | { t: 'assign'; you: PlayerIndex }
+  /**
+   * Renvoi : résultat privé du tir renvoyé du tour `n`, calculé par le tireur sur SA grille et envoyé au
+   * seul lanceur du Renvoi (la cible du tour). Un résultat par laser, dans l'ordre des bords tirés.
+   */
+  | { t: 'reflect'; n: number; shots: ShotOutcome[] };
 
 export const MAX_TURNS = 5000;
 const isInt = (x: unknown, min: number, max: number): x is number => Number.isInteger(x) && (x as number) >= min && (x as number) <= max;
@@ -261,6 +283,30 @@ export function isValidAction(a: unknown, size: number = DEFAULT_GRID_SIZE): a i
 /** Nombre de fantômes traversés par un tir (absent = aucun). */
 const isGhostCount = (x: unknown) => x === undefined || isInt(x, 0, LIMITS.maxPieces);
 
+/** Sorts de tir que Renvoi peut renvoyer (en plus du tir simple et du Tir de face). */
+export const REFLECTABLE_SPELLS: readonly string[] = ['double', 'salve', 'rafale'];
+
+/** Action que Renvoi peut renvoyer : tir simple, Tir de face, Double tir, Salve, Rafale. */
+export function isReflectableAction(a: { kind: string; spell?: string }): boolean {
+  return a.kind === 'shot' || (a.kind === 'spell' && typeof a.spell === 'string' && REFLECTABLE_SPELLS.includes(a.spell));
+}
+
+/** Résultat public d'un tir renvoyé (Renvoi). */
+export function isReflected(r: { kind: string; reflected?: unknown }): boolean {
+  return (r.kind === 'shot' || r.kind === 'spell') && r.reflected === true;
+}
+
+/**
+ * Résultat d'un laser (tir simple, Tir de face, ou un laser d'un tir multiple) : bord dans la grille,
+ * couleurs de la palette, fantômes, et pour un Tir de face couleur + distance (colors alors vide).
+ */
+export function isValidShotOutcome(x: unknown, size: number = DEFAULT_GRID_SIZE): x is ShotOutcome {
+  if (!(isObj(x) && isValidEdge(x.exit, size) && Array.isArray(x.colors) && x.colors.length <= 100 && x.colors.every(isColor) && isGhostCount(x.ghosts))) return false;
+  if (x.front === undefined) return true;
+  if (x.colors.length > 0) return false; // un Tir de face n'annonce jamais la liste des couleurs touchées
+  return x.front === null || (isObj(x.front) && isColor(x.front.color) && isInt(x.front.dist, 1, size));
+}
+
 const isSpellId = (x: unknown): x is string => typeof x === 'string' && (x === 'self' || x === 'hidden' || SPELL_IDS.includes(x));
 
 /** Sort secret (« self ») connu : seuls ceux-là peuvent être révélés par le Mouchard. */
@@ -290,21 +336,28 @@ function isValidSpellResult(r: Record<string, unknown>, size: number): boolean {
     if (!(isObj(p) && isShortText(p.id, 120) && /^x\d+\./.test(p.id) && isShortText(p.shape, LIMITS.maxId) && isColor(p.color))) return false;
   }
   if (r.got !== undefined && r.got !== null && !(typeof r.got === 'string' && SPELL_IDS.includes(r.got))) return false;
-  if (r.spell === 'snitch' && r.last === undefined) return false; // le Mouchard répond toujours (null = aucun sort secret)
+  if (r.countered !== undefined) {
+    const d = spellDef(r.spell as string);
+    if (r.countered !== true || !d || d.target !== 'opp' || d.visibility !== 'private') return false; // seulement un sort privé visant un adversaire
+    for (const k of ['occ', 'count', 'colors', 'r', 'c', 'counts', 'cells', 'shots', 'piece', 'got', 'last']) if (r[k] !== undefined) return false; // un sort contré ne porte aucun contenu
+  }
+  if (r.spell === 'snitch' && r.last === undefined && r.countered !== true) return false; // le Mouchard répond toujours (null = aucun sort secret)
   if (r.last !== undefined) {
     if (r.spell !== 'snitch') return false; // seul le Mouchard porte ce champ
     if (r.last !== null && !(isObj(r.last) && typeof r.last.spell === 'string' && (r.last.spell === 'unknown' || isSecretSpellId(r.last.spell)) && isInt(r.last.n, 0, MAX_TURNS))) return false;
   }
+  // Renvoi : seulement un tir multiple, et sans aucun résultat public
+  if (r.reflected !== undefined && !(r.reflected === true && REFLECTABLE_SPELLS.includes(r.spell) && r.shots === undefined)) return false;
   return true;
 }
 
 export function isValidResult(r: unknown, size: number = DEFAULT_GRID_SIZE): r is Result {
   if (!isObj(r)) return false;
+  if (r.kind !== 'spell' && r.countered !== undefined) return false; // `countered` : sorts privés seulement
   if (r.kind === 'shot') {
-    if (!(isValidEdge(r.exit, size) && Array.isArray(r.colors) && r.colors.length <= 100 && r.colors.every(isColor) && isGhostCount(r.ghosts))) return false;
-    if (r.front === undefined) return true;
-    if (r.colors.length > 0) return false; // un Tir de face n'annonce jamais la liste des couleurs touchées
-    return r.front === null || (isObj(r.front) && isColor(r.front.color) && isInt(r.front.dist, 1, size));
+    // Renvoi : aucun résultat public (ni sortie, ni couleurs, ni fantômes, ni face)
+    if (r.reflected !== undefined) return r.reflected === true && Object.keys(r).every((k) => k === 'kind' || k === 'reflected');
+    return isValidShotOutcome(r, size);
   }
   if (r.kind === 'claim') {
     if (typeof r.ok !== 'boolean' || (r.eliminated !== undefined && typeof r.eliminated !== 'boolean') || (r.shield !== undefined && typeof r.shield !== 'boolean')) return false;
@@ -328,7 +381,8 @@ export function isValidTurn(e: unknown, size: number = DEFAULT_GRID_SIZE): e is 
   if (a.kind !== r.kind) return false;
   if (a.kind === 'spell' && r.kind === 'spell' && a.spell !== r.spell) return false;
   if (r.kind === 'spell' && r.last && r.last.n >= e.n) return false; // le sort révélé a été lancé avant ce tour
-  if (a.kind === 'shot' && r.kind === 'shot' && (a.front === true) !== (r.front !== undefined)) return false; // résultat de face seulement pour un tir de face
+  if (a.kind === 'shot' && r.kind === 'shot' && !r.reflected && (a.front === true) !== (r.front !== undefined)) return false; // résultat de face seulement pour un tir de face
+  if (isReflected(r) && !isReflectableAction(a)) return false; // Renvoi : seulement un tir
   return true;
 }
 
@@ -383,6 +437,10 @@ export function parseMessage(raw: unknown, size: number = DEFAULT_GRID_SIZE): Me
       return isEmoteId(m.id) ? { t: 'emote', id: m.id } : null;
     case 'assign':
       return isPlayer(m.you) ? { t: 'assign', you: m.you } : null;
+    case 'reflect':
+      // Forme seulement (bords, couleurs, distances dans la grille) : le nombre de lasers et le tour sont vérifiés par la session.
+      if (!isInt(m.n, 0, MAX_TURNS) || !Array.isArray(m.shots) || m.shots.length < 1 || m.shots.length > 5 || !m.shots.every((x) => isValidShotOutcome(x, size))) return null;
+      return { t: 'reflect', n: m.n, shots: m.shots as ShotOutcome[] };
     case 'sync': {
       if (!isInt(m.v, 0, 1000) || typeof m.fp !== 'string' || m.fp.length > 64) return null;
       if (typeof m.gameId !== 'string' || m.gameId.length > 64 || !isPlayer(m.me)) return null;

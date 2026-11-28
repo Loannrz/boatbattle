@@ -45,6 +45,17 @@ export interface BoardPiece extends Placement {
    * là où elle en était après un nouveau rendu). `label` : petite bulle de texte (grilles agrandies seulement).
    */
   reveal?: { elapsed: number; label?: string };
+  /** Bouclier tout juste touché : petit choc (secousse, étincelle, fissure) joué depuis `elapsed` ms. */
+  shock?: { elapsed: number };
+}
+
+/** Déclaration ratée : la forme déclarée (cases absolues) vacille et coule. Joue depuis `elapsed` ms. */
+export interface SinkFx {
+  cells: readonly Part[];
+  color: string;
+  elapsed: number;
+  /** Petite bulle de texte (grilles agrandies seulement). */
+  label?: string;
 }
 
 /** Aspect blindé d'une pièce : plaque renforcée, ou plaque fissurée si le bouclier est brisé. */
@@ -73,6 +84,8 @@ export interface BoardOptions {
   size?: number;
   gutter: 'labels' | 'buttons' | 'none';
   pieces?: BoardPiece[];
+  /** Déclarations ratées en cours d'animation (dessinées une fois, au-dessus des pièces). */
+  sinks?: SinkFx[];
   marks?: Record<string, NoteMark>;
   paths?: { points: { x: number; y: number }[]; dim?: boolean }[];
   edgeShades?: EdgeShade[];
@@ -323,6 +336,81 @@ export function drawPiece(piece: BoardPiece, catalog: Catalog, ox: number, oy: n
     // Rebond sans rotation (voir reveal.css). Le délai négatif fait reprendre l'animation là où elle en était.
     g.classList.add('piece-reveal');
     g.style.setProperty('--rv-t', `${-Math.round(piece.reveal.elapsed)}ms`);
+  }
+  if (piece.shock) {
+    g.classList.add('piece-shock');
+    g.style.setProperty('--rv-t', `${-Math.round(piece.shock.elapsed)}ms`);
+  }
+  return g;
+}
+
+/** Étincelle d'un bouclier touché : flash et petits traits qui jaillissent du centre de la pièce. Aucune rotation. */
+export function drawShockFx(piece: BoardPiece, catalog: Catalog, ox: number, oy: number): SVGGElement | null {
+  const sh = piece.shock;
+  if (!sh) return null;
+  const parts = placementParts(piece, catalog);
+  if (!parts.length) return null;
+  const cx = ox + ((Math.min(...parts.map((p) => p.c)) + Math.max(...parts.map((p) => p.c)) + 1) / 2) * U;
+  const cy = oy + ((Math.min(...parts.map((p) => p.r)) + Math.max(...parts.map((p) => p.r)) + 1) / 2) * U;
+  const g = s('g', { class: 'reveal-fx shock-fx', 'aria-hidden': 'true', 'pointer-events': 'none' });
+  g.style.setProperty('--rv-t', `${-Math.round(sh.elapsed)}ms`);
+  g.append(s('circle', { cx, cy, r: 4.5, class: 'sk-flash' }));
+  const star = s('g', { class: 'sk-star' });
+  for (let i = 0; i < 8; i++) {
+    const a = (Math.PI / 4) * i + Math.PI / 8;
+    const r1 = i % 2 ? 5.4 : 7;
+    const d = `M${(cx + Math.cos(a) * 3.2).toFixed(2)} ${(cy + Math.sin(a) * 3.2).toFixed(2)}L${(cx + Math.cos(a) * r1).toFixed(2)} ${(cy + Math.sin(a) * r1).toFixed(2)}`;
+    star.append(s('path', { d, class: 'sk-ray-under' }), s('path', { d, class: 'sk-ray' }));
+  }
+  g.append(star);
+  return g;
+}
+
+let sinkSeq = 0;
+
+/**
+ * Déclaration ratée : la forme déclarée, translucide, vacille, penche et s'enfonce sous une ligne d'eau
+ * (découpe fixe : seul le groupe intérieur bouge), avec ondes et bulles. Retire son DOM une fois finie.
+ */
+export function drawSinkFx(fx: SinkFx, size: number, ox: number, oy: number): SVGGElement | null {
+  const parts = fx.cells.filter((p) => Number.isInteger(p.r) && Number.isInteger(p.c) && p.r >= 0 && p.c >= 0 && p.r < size && p.c < size).slice(0, 64);
+  if (!parts.length) return null;
+  const x0 = Math.min(...parts.map((p) => p.c));
+  const x1 = Math.max(...parts.map((p) => p.c)) + 1;
+  const y0 = Math.min(...parts.map((p) => p.r));
+  const y1 = Math.max(...parts.map((p) => p.r)) + 1;
+  const cx = ox + ((x0 + x1) / 2) * U;
+  const cy = oy + ((y0 + y1) / 2) * U;
+  const waterY = oy + y1 * U + 1;
+  const rx = ((x1 - x0) / 2) * U + 2;
+  const id = `sk-clip-${sinkSeq++}`;
+  const g = s('g', { class: 'sink-fx', 'aria-hidden': 'true', 'pointer-events': 'none' });
+  g.style.setProperty('--rv-t', `${-Math.round(fx.elapsed)}ms`);
+  g.style.setProperty('--sk-d', `${((y1 - y0) * U + 3).toFixed(0)}px`);
+  g.append(s('clipPath', { id }, s('rect', { x: -1000, y: -1000, width: 4000, height: waterY + 1000 })));
+  // la forme (couleur du jeu, translucide) : le groupe extérieur la découpe à la ligne d'eau, l'intérieur bouge
+  const shape = s('g', { class: 'sk-shape' }, drawParts(parts, fx.color, 'sunk', ox, oy));
+  const ghost = s('g', { class: 'sk-ghost', 'clip-path': `url(#${id})` }, shape);
+  shape.addEventListener('animationend', () => g.remove()); // nettoyage : plus rien à voir
+  g.append(ghost);
+  g.append(s('path', { d: `M${(cx - rx).toFixed(1)} ${waterY}q${(rx / 2).toFixed(1)} -1.6 ${rx.toFixed(1)} 0t${rx.toFixed(1)} 0`, class: 'sk-wave' }));
+  g.append(s('ellipse', { cx, cy: waterY, rx: rx + 1, ry: 2.4, class: 'sk-ring' }), s('ellipse', { cx, cy: waterY, rx: rx + 1, ry: 2.4, class: 'sk-ring sk-ring-2' }));
+  for (let i = 0; i < 4; i++) {
+    const b = s('circle', { cx: cx + (i - 1.5) * Math.min(5, rx * 0.5), cy: cy + 1 - (i % 2) * 2, r: 0.8 + (i % 3) * 0.35, class: 'sk-bubble' });
+    b.style.setProperty('--bd', `${i * 80}ms`);
+    g.append(b);
+  }
+  if (fx.label) {
+    const w = fx.label.length * 2.5 + 6;
+    const lx = Math.min(Math.max(cx, ox + w / 2 + 1), ox + size * U - w / 2 - 1);
+    const ly = y0 === 0 ? Math.min(oy + y1 * U + 6, oy + size * U - 4) : oy + y0 * U - 4;
+    g.append(
+      s(
+        'g',
+        { class: 'sk-label', transform: `translate(${lx.toFixed(1)} ${ly.toFixed(1)})` },
+        s('g', { class: 'sk-label-pop' }, s('rect', { x: -w / 2, y: -3.6, width: w, height: 7.2, rx: 3.6, class: 'rv-label-bg' }), s('text', { x: 0, y: 0.2, class: 'sk-label-text' }, fx.label)),
+      ),
+    );
   }
   return g;
 }
@@ -601,12 +689,18 @@ export function createBoard(opts: BoardOptions): BoardView {
     if (!opts.catalog) return;
     for (const p of list ?? []) {
       pieces.append(drawPiece(p, opts.catalog, G, G));
-      const fx = drawRevealFx(p, opts.catalog, G, G);
+      const fx = drawRevealFx(p, opts.catalog, G, G) ?? drawShockFx(p, opts.catalog, G, G);
       if (fx) revealLayer.append(fx);
     }
   };
   drawPieces(opts.pieces);
-  svg.append(pieces, revealLayer);
+  // déclarations ratées : dessinées une seule fois (setPieces ne les rejoue pas), au-dessus de tout
+  const sinkLayer = s('g', { class: 'sink-layer' });
+  for (const sk of opts.sinks ?? []) {
+    const fx = drawSinkFx(sk, N, G, G);
+    if (fx) sinkLayer.append(fx);
+  }
+  svg.append(pieces, revealLayer, sinkLayer);
 
   // sorts : zones, lignes, barres, légendes
   if (opts.overlays?.length) svg.append(drawOverlays(opts.overlays, G, N));
