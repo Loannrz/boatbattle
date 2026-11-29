@@ -1,5 +1,5 @@
 /**
- * « Mes parties » : liste des parties terminées sur ce téléphone, et revue coup par coup.
+ * « Historique » : liste des parties terminées sur ce téléphone, et revue coup par coup.
  * Écran autonome (gère sa propre navigation interne, comme les Réglages).
  */
 
@@ -183,7 +183,7 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
         )
       : h('p', { class: 'muted center' }, 'Aucune partie terminée pour l’instant. Les parties finies apparaissent ici.');
     return [
-      header('Mes parties', onHome, clear),
+      header('Historique', onHome, clear),
       h('main', { class: 'scroll' }, body, file.games.length ? h('p', { class: 'muted small center' }, 'Les 50 dernières parties sont gardées sur ce téléphone.') : null),
     ];
   }

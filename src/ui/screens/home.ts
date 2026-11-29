@@ -1,6 +1,6 @@
 import { h, icon, modal } from '../dom';
 import { ICONS, icon3d, logo3dSvg, type Icon3dName } from '../icons';
-import { activeSet } from '../library';
+import { activeStyle, loadStyles } from '../../game/gameStyles';
 import { loadHistory } from '../../game/history';
 import { store } from '../storage';
 import { claimRuleText } from './game';
@@ -9,6 +9,7 @@ import { profileHomeBlock } from './profileHome';
 import { onlineHomeBlock } from './online';
 import type { App } from '../app';
 import '../polish.css';
+import '../gameStyles.css';
 
 export function rulesContent(): HTMLElement {
   return h(
@@ -32,7 +33,7 @@ export function rulesContent(): HTMLElement {
 export function renderHome(app: App): HTMLElement {
   const resume = app.savedGameSummary();
   const historyCount = loadHistory(store).games.length;
-  const set = activeSet();
+  const styles = loadStyles(store);
   const nameInput = h('input', {
     id: 'name',
     class: 'input',
@@ -72,14 +73,22 @@ export function renderHome(app: App): HTMLElement {
     h('h2', { class: 'section-title' }, 'Défis et souvenirs'),
     tiles(
       big('Puzzle du jour', 'La même grille cachée pour tout le monde', 'target', () => app.openPuzzle(), 'secondary', true),
-      big('Mes parties', historyCount === 0 ? 'Aucune partie terminée pour l’instant' : `${historyCount} partie${historyCount > 1 ? 's' : ''} terminée${historyCount > 1 ? 's' : ''}, à revoir coup par coup`, 'scroll', () => app.openHistory(), 'secondary', true),
+      big('Historique', historyCount === 0 ? 'Aucune partie terminée pour l’instant' : `${historyCount} partie${historyCount > 1 ? 's' : ''} terminée${historyCount > 1 ? 's' : ''}, à revoir coup par coup`, 'scroll', () => app.openHistory(), 'secondary', true),
     ),
     ...tutorialEntry(app),
-    h('h2', { class: 'section-title' }, 'Pièces'),
-    big('Réglages des pièces', `Jeu actuel : ${set.name} · créer des jeux et des formes`, 'shapes', () => app.openSettings()),
-    h('h2', { class: 'section-title' }, 'Outils'),
-    h('button', { class: 'btn btn-ghost', onclick: () => app.startSandbox() }, icon(ICONS.wand), 'Mode test · essayer les règles et les sorts'),
-    h('button', { class: 'btn btn-ghost', onclick: () => modal('Règles du jeu', rulesContent(), [{ label: 'Compris', value: 'ok', kind: 'primary' }]) }, icon(ICONS.book), 'Règles du jeu'),
+    h('h2', { class: 'section-title' }, 'Réglages'),
+    big('Réglages', 'Thème, niveau des effets, réactions émojis', 'gear', () => app.openSettings()),
+    h('h2', { class: 'section-title' }, 'Styles de partie'),
+    tiles(
+      big('Créer un style de partie', 'Mode, sorts, pièces, chrono', 'wand', () => app.openStyles(true), 'secondary', true),
+      big('Mes styles de partie', `${styles.styles.length} style${styles.styles.length > 1 ? 's' : ''} · actif : ${activeStyle(styles).name}`, 'shapes', () => app.openStyles(), 'secondary', true),
+    ),
+    h(
+      'div',
+      { class: 'home-small' },
+      h('button', { class: 'btn btn-ghost', onclick: () => app.startSandbox() }, icon(ICONS.wand), 'Mode test'),
+      h('button', { class: 'btn btn-ghost', onclick: () => modal('Règles du jeu', rulesContent(), [{ label: 'Compris', value: 'ok', kind: 'primary' }]) }, icon(ICONS.book), 'Règles du jeu'),
+    ),
     h('p', { class: 'footnote' }, 'Aucun compte. Un point de rencontre met les téléphones en relation, puis ils se parlent directement (chaque invité est relié à l’hôte, qui relaie). Le placement de tes pièces ne quitte jamais ton téléphone.'),
   );
 }

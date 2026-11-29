@@ -26,6 +26,7 @@ import { renderBrowse, renderCreate, renderOnlineLobby, renderSeek, type CreateF
 import { renderHandoff, renderOver, renderPlacement, renderPlaying, renderReview, renderWaiting } from './screens/game';
 import { renderHome, rulesContent } from './screens/home';
 import { renderSettings } from './screens/settings';
+import { renderStyles } from './screens/styles';
 import { renderTutorial } from './screens/tutorial';
 import { renderPuzzle } from './screens/puzzle';
 import { renderProfileScreen } from './screens/profile';
@@ -318,6 +319,11 @@ export class App {
     const name = this.onlineName();
     if (!name) return;
     this.openOnlineScreen(renderCreate(this, defaultGameName(name)));
+  }
+
+  /** Redessine « Créer une partie » (après le choix d'un style, qui change les réglages) en gardant nom, joueurs et visibilité. */
+  reopenCreate(name: string, prefill: { seats: number; pub: boolean }): void {
+    this.openOnlineScreen(renderCreate(this, name, prefill));
   }
 
   /** « Publier ma partie ». Rend le message d'erreur à afficher dans le formulaire, ou null si c'est publié. */
@@ -973,6 +979,13 @@ export class App {
   openSettings(): void {
     this.disposeCtx();
     this.ctx = { kind: 'settings', el: renderSettings(() => this.goHome()) };
+    this.render();
+  }
+
+  /** Styles de partie : liste, ou (`create`) création d'un style puis son éditeur. Écran autonome, comme les Réglages. */
+  openStyles(create = false): void {
+    this.disposeCtx();
+    this.ctx = { kind: 'settings', el: renderStyles(() => this.goHome(), create ? 'new' : 'list') };
     this.render();
   }
 

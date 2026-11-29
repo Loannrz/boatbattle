@@ -24,8 +24,9 @@ import { framedAvatarSvg } from '../cosmeticsSvg';
 import { buzz, confirmBox, h, icon, modal, toast } from '../dom';
 import { ICONS, icon3d, type Icon3dName } from '../icons';
 import { activeSet, activeSetId, allSets, gameModeSetting, isBuiltinSet, saveGameMode, saveSpellConfig, setActiveSet, setErrors, spellConfig } from '../library';
+import { activeStyle, loadStyles, useStyle } from '../../game/gameStyles';
 import { LOCAL_TRIAL_TEXT, publicSetting, savePublic, saveSeats, seatsSetting } from '../onlineCtl';
-import { saveTurnLimit, turnLimit } from '../storage';
+import { saveTurnLimit, store, turnLimit } from '../storage';
 import type { App, GameCtx } from '../app';
 import { offlineBanner, topBar } from './game';
 import { gridSizeLabel, setSummary } from './settings';
@@ -211,6 +212,14 @@ export function renderCreate(app: App, defaultName: string, prefill?: { seats: n
   };
   paintSpells();
 
+  // Style de partie : en charge les réglages (mode, sorts, jeu, chrono, joueurs). L'écran est redessiné avec ses valeurs.
+  const stylesState = loadStyles(store);
+  const styleSelect = h('select', { class: 'input select', 'aria-label': 'Style de partie' }, ...stylesState.styles.map((st) => h('option', { value: st.id, selected: st.id === activeStyle(stylesState).id }, st.name)));
+  styleSelect.addEventListener('change', () => {
+    const next = useStyle(store, styleSelect.value);
+    app.reopenCreate(nameInput.value, { seats: activeStyle(next).seats, pub });
+  });
+
   const publishBtn = h('button', { class: 'btn btn-primary btn-lg', type: 'submit' }, icon(ICONS.flag), 'Publier ma partie');
   const submit = async (ev: Event) => {
     ev.preventDefault();
@@ -239,6 +248,8 @@ export function renderCreate(app: App, defaultName: string, prefill?: { seats: n
       'main',
       { class: 'scroll' },
       trialBanner(app),
+      h('label', { class: 'field' }, h('span', null, 'Style de partie'), styleSelect),
+      h('p', { class: 'muted small' }, 'Charge d’un coup le mode, les sorts, le jeu de pièces, le chrono et le nombre de joueurs. Tu peux encore les changer plus bas.'),
       h('label', { class: 'field', for: 'game-name' }, h('span', { class: 'field-row' }, h('span', null, 'Nom de la partie'), counter), nameInput),
       h('p', { class: 'muted small', id: 'game-name-help' }, 'Les autres joueurs le voient dans la liste.'),
       error,
@@ -262,7 +273,7 @@ export function renderCreate(app: App, defaultName: string, prefill?: { seats: n
       })),
       spellsInfo,
       h('label', { class: 'field' }, h('span', null, 'Chrono par tour'), limitSelect),
-      h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => app.openSettings() }, icon(ICONS.shapes), 'Réglages détaillés (pièces, formes, sorts)'),
+      h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => app.openStyles() }, icon(ICONS.shapes), 'Mes styles de partie (pièces, formes, sorts)'),
     ),
     h('footer', { class: 'actionbar' }, publishBtn),
   );

@@ -52,7 +52,7 @@ L'app s'ouvre alors en plein écran. Après une première ouverture, elle marche
 
 La connexion est **en étoile** : chaque invité ne se connecte qu'à l'**hôte** (le téléphone qui crée la partie), qui relaie les messages aux autres. À 3 ou 4, l'hôte doit donc rester connecté.
 
-1. **Créer une partie** : choisis le jeu de pièces, le mode, les sorts et le chrono (ce sont ceux des Réglages, modifiables sur place ; la taille de la grille vient du jeu de pièces), un **nom de partie** (24 caractères au plus, « La flotte de {prénom} » par défaut), le **nombre de joueurs** au total (2, 3 ou 4, toi compris) et la visibilité : **Publique** (dans la liste) ou **Privée** (absente de la liste, rejointe avec un **code de 4 caractères**, par exemple « K7Q2 »). **Publier ma partie** ouvre la salle d'attente, avec le compteur **1/x**.
+1. **Créer une partie** : choisis le jeu de pièces, le mode, les sorts et le chrono (ceux du style de partie actif, qu'un choix **Style de partie** en haut permet de changer ; modifiables sur place ; la taille de la grille vient du jeu de pièces), un **nom de partie** (24 caractères au plus, « La flotte de {prénom} » par défaut), le **nombre de joueurs** au total (2, 3 ou 4, toi compris) et la visibilité : **Publique** (dans la liste) ou **Privée** (absente de la liste, rejointe avec un **code de 4 caractères**, par exemple « K7Q2 »). **Publier ma partie** ouvre la salle d'attente, avec le compteur **1/x**.
 2. **Rejoindre une partie** : la liste **en direct** des parties publiques, la plus ancienne en premier, avec le temps d'attente et des filtres (mode, places libres, taille de grille). Toucher une partie ouvre sa **fiche** : nom, créateur (avatar, niveau, titre), joueurs en attente, places libres, mode, grille, jeu de pièces, sorts, chrono. **Rejoindre vaut acceptation** de ce jeu de pièces et de ces réglages : il n'y a plus d'étape « accepter / refuser » (elle ne revient que si l'hôte envoie autre chose que ce que la fiche montrait, ou change de jeu à la revanche). Le champ **J'ai un code** ouvre la fiche d'une partie privée.
 3. **Partie aléatoire** : un écran de recherche. Tu rejoins la partie publique qui attend depuis **le plus longtemps** et qui a une place, quels que soient ses réglages. Si aucune n'attend et qu'une autre personne cherche aussi, vous êtes **jumelés** : l'un des deux devient hôte, avec ses propres réglages, et l'autre le rejoint. Une partie publiée pendant l'attente est rejointe. **Annuler** arrête la recherche.
 4. **Lancement** : automatique dès que la partie est **complète** (compte à rebours 3-2-1 chez tout le monde, puis l'écran de combat, puis le placement). L'hôte peut aussi **lancer plus tôt** dès qu'il y a 2 joueurs. Chacun place ses pièces et appuie sur **Prêt** ; le premier joueur est tiré au sort.
@@ -155,7 +155,21 @@ Repli **Metered** : sans secrets Cloudflare, la fonction utilise `METERED_DOMAIN
 - Le mode **Se passer le téléphone** et le **robot** restent à deux joueurs.
 - **Chrono par tour** (optionnel, réglage de l'hôte) : voir la section dédiée plus bas.
 
-## Sorts (Réglages > Sorts)
+## Accueil, Réglages et styles de partie
+
+Le bas de l'accueil a deux sections, puis deux petits boutons **Mode test** et **Règles du jeu**. Le bouton des parties terminées s'appelle **Historique**.
+
+- **Réglages** (un grand bouton) : **Thème** (vignettes), **Niveau des effets**, **Détail des effets** (les 18 interrupteurs) et **Réactions émojis**.
+  - **Niveau des effets** : trois préréglages qui règlent d'un coup les 18 options. **Complet** : tout allumé, sons compris. **Normal** : les valeurs par défaut du registre (efface les choix). **Économie**, pour un téléphone lent ou la batterie : animations lourdes (`motion`), flou des panneaux, relief des pièces et fond animé de l'accueil éteints. Le préréglage actif est surligné ; **Personnalisé** s'affiche quand une option a été changée à la main. Les valeurs sont dans `src/config/fxPresets.ts` (liste `ECONOMY_OFF` pour l'économie).
+- **Styles de partie** : **Créer un style de partie** et **Mes styles de partie**.
+  - Un **style** est un modèle nommé : **mode** (liste lue dans `MODES`, `src/engine/modes.ts`), **sorts** (activés ou non, lesquels, fréquence, sort à chaque pièce coulée), **jeu de pièces** (qui fixe la taille de la grille, avec un accès aux éditeurs de jeux et de formes pour créer des pièces), **chrono par tour** et **nombre de joueurs** en ligne.
+  - **Mes styles de partie** : une carte par style (nom et résumé « mode · grille · sorts · chrono · joueurs »). Actions : **Utiliser** (le style devient actif, marqué « Style actif »), **Modifier**, **Renommer**, **Dupliquer**, **Supprimer** (avec confirmation ; il reste toujours au moins un style, et supprimer l'actif en active un autre), et **monter / descendre** pour réordonner (boutons de 44 px, position annoncée aux lecteurs d'écran). **Créer un style de partie** part d'une copie du style actif et ouvre l'éditeur ; les changements s'enregistrent tout de suite.
+  - **Application** : utiliser un style (ou modifier le style actif) écrit ses valeurs dans les clés historiques `bb.gameMode`, `bb.spellCfg`, `bb.turnLimit`, `bb.activeSet` et `bb.online.seats`. Partie en ligne, robot, téléphone passé et revanche lisent ces clés comme avant. Le robot et le téléphone passé utilisent donc le style actif. Dans **Créer une partie** (en ligne), le choix **Style de partie** en haut charge un style (il devient actif) ; les réglages modifiables sur place restent, mais ne modifient pas le style (ils changent les clés, pas le modèle).
+  - **Stockage** : `bb.styles` (liste ordonnée) et `bb.activeStyle`, sur ce téléphone seulement, rien n'est envoyé en ligne (l'hôte envoie ses réglages comme avant). Tout est relu et nettoyé : mode inconnu devenu Standard, jeu de pièces absent devenu Classique, valeurs hors bornes ramenées (chrono et joueurs à la valeur autorisée la plus proche), sorts inconnus retirés, nom limité à 24 caractères (vide : « Style »).
+  - **Migration** : au premier lancement, « Mon style » est créé à partir des réglages actuels (rien ne change pour un joueur existant), suivi de **Classique**, **Pluie de sorts** (mode du même nom, sorts activés) et **Partie express** (chrono 30 s ; il prend un jeu à petite grille s'il en existe un, sinon le jeu Classique).
+  - **Code** : logique pure sans DOM dans `src/game/gameStyles.ts` (stockage injecté, tests : `gameStyles.test.ts`), interface dans `src/ui/screens/styles.ts`. L'éditeur de jeux de pièces et de formes est celui de `src/ui/screens/settings.ts` (partie `pieces`).
+
+## Sorts (style de partie > Sorts)
 
 Un sort remplace le tir du tour (sauf Gel, Tir de face et Assurance). Les sorts marqués **3+** n'existent que dans les parties à 3 ou 4 joueurs (ils ne sont jamais tirés à deux).
 
@@ -210,9 +224,9 @@ Superpositions : **un joueur ne superpose jamais lui-même une pièce sur une au
 
 Quand il ne reste que deux joueurs en jeu dans une partie à 3-4 : Saut reste utilisable (tu rejoues) ; Double saut, Inversion, Relais et Diversion sont refusés (sort conservé) car ils n'auraient aucun effet. Un joueur déjà gelé ne peut pas être gelé une seconde fois (le sort est conservé). L'obligation de Diversion survit à un Gel : si le joueur suivant gèle quelqu'un puis rejoue, il doit toujours viser le joueur désigné.
 
-## Modes de jeu (Réglages > Mode de jeu)
+## Modes de jeu (style de partie > Mode de jeu)
 
-Chaque mode a une fiche détaillée dans les Réglages (but, règles, ce que chacun voit, nombre de joueurs, où jouer) et un bouton « Choisir ce mode ». Le choix est enregistré sur le téléphone. **En multijoueur, seul le mode de l'hôte compte** : il est envoyé aux invités comme les réglages des sorts et le jeu de pièces, affiché dans le salon et au moment d'accepter le jeu, en étiquette en haut de l'écran de jeu et sur l'écran de fin. Une revanche reprend le mode choisi à ce moment-là. Un mode inconnu (téléphone pas à jour) est refusé avec un message, et une ancienne sauvegarde sans mode est lue comme Standard.
+Le mode se choisit dans l'éditeur d'un style de partie (bouton « Règles » : but, règles, nombre de joueurs). Le choix est enregistré dans le style, puis écrit dans `bb.gameMode` quand le style est actif. **En multijoueur, seul le mode de l'hôte compte** : il est envoyé aux invités comme les réglages des sorts et le jeu de pièces, affiché dans le salon et au moment d'accepter le jeu, en étiquette en haut de l'écran de jeu et sur l'écran de fin. Une revanche reprend le mode choisi à ce moment-là. Un mode inconnu (téléphone pas à jour) est refusé avec un message, et une ancienne sauvegarde sans mode est lue comme Standard.
 
 | Mode | But | Ce qu'on voit | Joueurs |
 |---|---|---|---|
@@ -229,7 +243,7 @@ Règles exactes :
 - **Munitions limitées** : un tir simple coûte 1 laser ; Double tir, Salve et Rafale coûtent 2, 3 et 5. Déclarations et sorts qui ne tirent pas sont illimités. Sans munitions, on ne peut que déclarer ou lancer ces sorts, ou **passer** (bouton « Passer mon tour »). Si on n'a rien d'autre à faire (aucun sort possible, aucune forme du carnet à déclarer), le tour passe tout seul. Un passage s'inscrit dans le journal comme un sort secret marqué « passe ». Un tour passé par le chrono (ou par le robot du mode test) compte aussi comme un passage. La partie s'arrête quand chaque joueur encore en jeu n'a plus de munitions et que son dernier tour est un passage (sous l'une ou l'autre forme) : le plus de pièces coulées gagne, à égalité celui à qui on en a coulé le moins, sinon la plus petite place. Le robot tire jusqu'à épuisement puis passe.
 - Les valeurs (3 pièces, un sort tous les 3 tours, 15 lasers) sont dans `MODE_PARAMS`, `src/engine/modes.ts`. Ajouter un mode ou changer ces valeurs change l'**empreinte de version** (comme une règle).
 
-## Chrono par tour (Réglages > Chrono par tour)
+## Chrono par tour (style de partie > Joueurs et chrono)
 
 Réglage optionnel : **Désactivé** (par défaut), 30 s, 60 s, 90 s ou 2 min par tour, enregistré sur ce téléphone.
 
@@ -253,7 +267,7 @@ Sept thèmes, choisis par toucher sur une vignette (mini grille avec pièces et 
 
 ## Effets et animations (Réglages)
 
-Réglages > **Effets et animations** : 18 interrupteurs, regroupés en trois catégories, plus le bouton **Tout réactiver par défaut**. Chaque changement s'applique tout de suite, sans recharger.
+Réglages > **Niveau des effets** (trois préréglages, voir plus haut) puis **Effets et animations** : 18 interrupteurs, regroupés en trois catégories, plus le bouton **Tout réactiver par défaut**. Chaque changement s'applique tout de suite, sans recharger.
 
 - **Animations** : transitions entre écrans (`screen-transitions`), tracé animé du laser (`laser-draw`), éclats d'une pièce coulée (`sink-shards`), secousse de l'écran quand une de tes pièces est touchée ou coulée (`screen-shake`), confettis de victoire (`confetti`), écran de combat (`versus`), compte à rebours 3-2-1 (`countdown`), pièce découverte (`reveal`), déclaration ratée (`claim-fail`), points d'expérience animés (`xp-count`), fond animé de l'accueil (`home-scene`).
 - **Visuels** : halo du laser (`laser-glow`), relief des pièces, c'est-à-dire leur ombre portée (`piece-relief`), coordonnées de la grille (`grid-coords`), flou des panneaux derrière les fenêtres (`glass-blur`, à éteindre sur un téléphone lent), bandeau « À toi de jouer » qui pulse (`turn-pulse`).
@@ -263,7 +277,9 @@ Réglages > **Effets et animations** : 18 interrupteurs, regroupés en trois cat
 - **Local seulement** : ces options sont des préférences d'affichage de **ce téléphone** (clé `bb.fx.<id>`, valeur `on` ou `off`). Elles n'entrent jamais dans l'état de la partie, les messages réseau ni l'empreinte de version : deux joueurs avec des réglages différents jouent la même partie. L'éclat d'une pièce coulée fait partie de « Pièce découverte » : éteinte, il n'y a plus d'éclats.
 - **Pour le code** : l'option est lue par `fx('<id>')` (`src/ui/fx.ts`) ou par l'attribut `data-fx-<id>="off"` posé sur `<html>` (le CSS : `src/ui/fx.css`). Ajouter une option sans l'utiliser fait échouer `src/ui/fx.test.ts`.
 
-## Pièces, formes et jeux (Réglages)
+## Pièces, formes et jeux (style de partie > Pièces et grille)
+
+Dans l'éditeur d'un style : choisir le jeu, ou **Créer ou modifier des pièces et des jeux** (écran « Pièces et formes »).
 
 - **Jeux de pièces** : *Classique* (les 12 pièces de la version papier) et *Triangles* (miroirs de côté 1 à 4) sont prédéfinis. Vous pouvez les dupliquer, puis modifier la copie : ajouter une forme, choisir sa couleur et son nombre d'exemplaires. Vous pouvez aussi créer, renommer ou supprimer vos propres jeux. L'app vérifie que le jeu tient sur la grille : 24 pièces au plus, et des pièces qui couvrent au plus la moitié de la grille (50 cases sur 10 × 10).
 - **Taille de la grille** : dans l'éditeur d'un jeu (copie ou jeu perso), boutons − / + de **6 × 6 à 14 × 14** (10 × 10 par défaut), avec le texte « Grille 12×12 ». La taille appartient au jeu de pièces (champ `gridSize`, absent = 10 : jeux prédéfinis et jeux déjà enregistrés). Elle voyage avec le jeu et compte dans son empreinte (seulement si elle diffère de 10), donc deux téléphones ne jouent jamais sur deux tailles différentes ; un jeu reçu avec une taille hors bornes ou non entière est refusé. Toutes les positions reçues (bords, cases, lignes, distances) sont vérifiées contre la taille de la partie. Elle est rappelée dans la liste des jeux, à l'accueil, dans le salon et au moment d'accepter le jeu. Le tutoriel et le puzzle du jour restent en 10 × 10. Sorts et modes à une autre taille : **Périmètre** compte tout le bord ; **Centre** prend un carré central d'environ 40 % du côté, centré (2 × 2 sur 6, 4 × 4 sur 10, 6 × 6 sur 14) ; **Moitié** exclut la ligne ou colonne du milieu sur une grille impaire ; **Munitions limitées** donne des tirs proportionnels au côté (9 sur 6, 15 sur 10, 21 sur 14). Protocole et moteur passés en version 6.
@@ -294,7 +310,7 @@ Le bouton **Puzzle du jour** (accueil) propose une grille cachée par jour, **la
 
 ## Mode test
 
-Accueil, rubrique **Outils** : **Mode test**. Un bac à sable pour essayer les règles, les sorts et les pièces spéciales (fantôme, blindée…) contre un robot.
+Accueil, petit bouton **Mode test** (en bas, à côté de **Règles du jeu**) : Un bac à sable pour essayer les règles, les sorts et les pièces spéciales (fantôme, blindée…) contre un robot.
 
 - **Adversaire** : le robot habituel (il tire au hasard, ne lance jamais de sort), placement aléatoire, avec le jeu de pièces et le mode de jeu des Réglages (Standard si le mode n'est pas compatible, par exemple Brouillard).
 - **Sorts** : tous les sorts de `SPELLS`, **×99 chacun**, quels que soient les réglages. La réserve est la liste habituelle d'identifiants, simplement remplie 99 fois : lancer un sort en retire un (×98…). Les sorts « 3+ » sont affichés mais bloqués à 2 joueurs, avec la raison.
@@ -305,7 +321,7 @@ Accueil, rubrique **Outils** : **Mode test**. Un bac à sable pour essayer les r
 
 ## Historique et revue des parties
 
-- **Où** : sur ce téléphone seulement, dans le stockage du navigateur (clé `bb.hist`, format versionné ; un format inconnu est ignoré). Accessible par **Mes parties** à l'accueil et par **Revoir la partie** à la fin d'une partie.
+- **Où** : sur ce téléphone seulement, dans le stockage du navigateur (clé `bb.hist`, format versionné ; un format inconnu est ignoré). Accessible par **Historique** à l'accueil et par **Revoir la partie** à la fin d'une partie.
 - **Quand** : une partie est enregistrée une seule fois, au moment où elle se termine (même si l'écran de fin est réaffiché, si la page est rechargée ou si une revanche est lancée). Une partie abandonnée n'est pas enregistrée.
 - **Limite** : les 50 dernières parties ; au-delà, les plus anciennes sont supprimées (aussi si la mémoire du téléphone est pleine). On peut supprimer une partie ou tout effacer.
 - **Revue** : précédent / suivant, début / fin, curseur, lecture automatique avec pause. Chaque étape montre qui joue sur qui, l'action (tir, déclaration, sort tel que ce téléphone l'a vu) et l'état de la grille choisie : tirs cumulés, pièces coulées, éliminations.
@@ -359,6 +375,12 @@ Au lancement d'une partie, un écran plein écran montre les cartes des joueurs 
 | Partie publiée côté session : places, clé de reprise, compte à rebours, retrait d'un joueur, acceptation d'office | `src/game/session.ts` (`RoomState`, `kick`, `setCountdown`, `autoAccept` ; tests : `room.test.ts`) |
 | Relais TURN : demande des identifiants, repli sur STUN | `src/net/ice.ts` (tests : `ice.test.ts`) ; fonction dans `supabase/functions/turn-credentials/index.ts` |
 | Parties en ligne : accueil, créer, liste et fiche, recherche, salle d'attente, styles | `src/ui/screens/online.ts`, `src/ui/online.css`, `src/ui/onlineCtl.ts` ; branchement dans `src/ui/app.ts` |
+| Accueil : sections Réglages et Styles de partie, petits boutons | `src/ui/screens/home.ts` |
+| Écran Réglages (thème, niveau et détail des effets, réactions émojis) | `src/ui/screens/settings.ts` (partie `general`) |
+| Styles de partie : création, renommage, copie, suppression, ordre, nettoyage, migration, application, résumé, styles de départ | `src/game/gameStyles.ts` (tests : `gameStyles.test.ts`) |
+| Styles de partie : liste et éditeur | `src/ui/screens/styles.ts`, `src/ui/gameStyles.css` |
+| Niveaux d'effets (Complet, Normal, Économie) | `src/config/fxPresets.ts` (section : `src/ui/fxView.ts`) |
+| Jeux de pièces et éditeur de formes | `src/ui/screens/settings.ts` (partie `pieces`, ouverte depuis l'éditeur d'un style) |
 | Effets et animations des Réglages : liste, libellés, valeurs par défaut (allumé ou éteint) | `src/config/features.ts` (lecture et application : `src/ui/fx.ts`, `src/ui/fx.css` ; tests : `src/config/features.test.ts`, `src/ui/fx.test.ts`) |
 | Moteur du laser (pur, documenté) | `src/engine/laser.ts` |
 | Pièce fantôme : champ `ghost` de la forme, forme prédéfinie « Fantôme » | `src/engine/pieces.ts` (`ShapeDef.ghost`, validation, empreinte), `src/config/pieces.ts`, traversée dans `src/engine/laser.ts` (tests : `src/engine/ghost.test.ts`, `src/game/ghost.test.ts`) |
@@ -374,7 +396,7 @@ Au lancement d'une partie, un écran plein écran montre les cartes des joueurs 
 | Ordre des tours à N joueurs, éliminations, sorts d'ordre (Gel, Saut, Relais…) | `src/engine/turns.ts` |
 | Définition des sorts (visibilité, nombre de joueurs minimal) | `src/engine/spells.ts` |
 | Modes de jeu : définition unique (nom, fiche, joueurs, contextes), valeurs (3 pièces, 15 tirs…), victoire, classement, filtre du Brouillard | `src/engine/modes.ts` |
-| Fiche et choix du mode dans les Réglages | `src/ui/screens/modes.ts` |
+| Fiche et choix du mode (liste dans l'éditeur d'un style) | `src/ui/screens/modes.ts` (fiche, `playersText`), `src/ui/screens/styles.ts` (choix) |
 | Étiquette du mode, compteurs, textes du Brouillard | `src/ui/modeView.ts` |
 | Tests des modes | `src/game/modes.test.ts` |
 | Puzzle du jour : génération (graine, nombre de pièces, tailles, couleurs, placement), partie et score | `src/game/puzzle.ts` |
@@ -402,5 +424,5 @@ Après une modification, lancez `npm test`. Les tests décrivent les règles act
 - `src/game/` : session d'un joueur (protocole validé, journal public/privé, salon, sauvegarde, resynchronisation, jeu proposé et accepté), transport (hub en mémoire pour les tests), robot.
 - `src/net/` : WebRTC (lien brut, `peer.ts`), hub en étoile (`hub.ts` : l'hôte accueille les invités, attribue les places et relaie), point de rencontre (`lobby/`), parties publiées, arrivées, reprise et recherche aléatoire (`online.ts`), messages de connexion (`signal.ts`), serveurs ICE et relais TURN (`ice.ts`).
 - `supabase/` : l'Edge Function `turn-credentials` (identifiants TURN temporaires) et sa configuration.
-- `src/ui/` : écrans, rendu SVG « papier », Réglages et éditeur de formes (sans framework).
+- `src/ui/` : écrans, rendu SVG « papier », Réglages, styles de partie et éditeur de formes (sans framework).
 - `scripts/make-icons.mjs` : génère les icônes (`npm run icons`).

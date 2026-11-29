@@ -11,7 +11,6 @@ import {
   DEFAULT_GRID_SIZE,
   MAX_GRID_SIZE,
   MIN_GRID_SIZE,
-  SPELLS,
   gridSizeOf,
   maxCellsFor,
   normalizeParts,
@@ -24,15 +23,12 @@ import {
   type ShapeDef,
 } from '../../engine';
 import { partsThumb } from '../boardView';
-import type { GameModeId } from '../../engine/modes';
-import { modeSheet, modesSection } from './modes';
 import { confirmBox, h, icon, modal, s, toast } from '../dom';
 import { ICONS } from '../icons';
 import { themeSection } from '../themeView';
-import { fxSection } from '../fxView';
+import { fxLevelSection, fxSection } from '../fxView';
 import { pieceColorCss } from '../themes';
-import { TURN_LIMITS, turnLimitLabel } from '../../game/turnClock';
-import { emotesEnabled, saveEmotesEnabled, saveTurnLimit, turnLimit } from '../storage';
+import { emotesEnabled, saveEmotesEnabled } from '../storage';
 import {
   activeSetId,
   allSets,
@@ -44,14 +40,12 @@ import {
   isBuiltinSet,
   saveSet,
   saveShape,
-  saveSpellConfig,
-  spellConfig,
   setActiveSet,
   setErrors,
   uid,
 } from '../library';
 
-type View = { kind: 'home' } | { kind: 'mode'; id: GameModeId } | { kind: 'set'; id: string } | { kind: 'shape'; id: string | null; back: View };
+type View = { kind: 'home' } | { kind: 'set'; id: string } | { kind: 'shape'; id: string | null; back: View };
 
 const CORNER_LABEL: Record<Corner, string> = { SW: 'Demi-case, angle en bas à gauche', NW: 'Demi-case, angle en haut à gauche', NE: 'Demi-case, angle en haut à droite', SE: 'Demi-case, angle en bas à droite' };
 const EDITOR_SIZE = 5;
@@ -111,7 +105,18 @@ export function setDetails(set: PieceSet): HTMLElement {
   );
 }
 
-export function renderSettings(onBack: () => void): HTMLElement {
+/**
+ * Deux écrans partagent ce fichier :
+ * - `general` : Réglages (thème, niveau et détail des effets, réactions émojis) ;
+ * - `pieces` : jeux de pièces et formes (créer, modifier, dupliquer, supprimer). Ouvert depuis l'éditeur d'un
+ *   style de partie : `current` donne le jeu du style et `onChoose` reçoit le jeu choisi (sans quoi on
+ *   écrirait le jeu actif directement, en dehors du style).
+ */
+export type SettingsPart = { part: 'general' } | { part: 'pieces'; current: () => string; onChoose: (id: string) => void };
+
+export function renderSettings(onBack: () => void, opts: SettingsPart = { part: 'general' }): HTMLElement {
+  const currentSetId = () => (opts.part === 'pieces' ? opts.current() : activeSetId());
+  const chooseSet = (id: string) => (opts.part === 'pieces' ? opts.onChoose(id) : setActiveSet(id));
   const root = h('div', { class: 'screen settings' });
   let view: View = { kind: 'home' };
 
@@ -140,92 +145,12 @@ export function renderSettings(onBack: () => void): HTMLElement {
   }
 
   function build() {
-    if (view.kind === 'home') root.replaceChildren(header('Réglages', onBack), homeView());
-    else if (view.kind === 'mode') root.replaceChildren(header('Mode de jeu', () => go({ kind: 'home' })), modeSheet(view.id, () => go({ kind: 'home' })));
+    if (view.kind === 'home') root.replaceChildren(header(opts.part === 'pieces' ? 'Pièces et formes' : 'Réglages', onBack), opts.part === 'pieces' ? piecesView() : homeView());
     else if (view.kind === 'set') root.replaceChildren(header('Jeu de pièces', () => go({ kind: 'home' })), setView(view.id));
     else {
       const back = view.back;
       root.replaceChildren(header(view.id ? 'Modifier la forme' : 'Nouvelle forme', () => go(back)), shapeView(view.id, back));
     }
-  }
-
-  // ---------- sorts ----------
-  function spellsSection(): HTMLElement {
-    const cfg = spellConfig();
-    const update = (patch: Partial<typeof cfg>) => {
-      saveSpellConfig({ ...cfg, ...patch });
-      render();
-    };
-    const check = (label: string, checked: boolean, onChange: (v: boolean) => void, hint?: string) =>
-      h(
-        'label',
-        { class: 'check-row' },
-        h('input', { type: 'checkbox', checked, onchange: (e: Event) => onChange((e.target as HTMLInputElement).checked) }),
-        h('span', null, label, hint ? h('small', { class: 'muted' }, hint) : null),
-      );
-    return h(
-      'section',
-      { class: 'paper-card spells-settings' },
-      h('h2', { class: 'section-title' }, 'Sorts'),
-      h('p', { class: 'muted small' }, 'Des pouvoirs spéciaux, gagnés en jouant. Lancer un sort remplace ton tir. Seul le téléphone qui crée la partie décide : les autres suivent ses réglages. Les sorts marqués « 3+ joueurs » n’apparaissent que dans les parties à 3 ou 4.'),
-      check('Activer les sorts dans les nouvelles parties', cfg.enabled, (v) => update({ enabled: v })),
-      cfg.enabled
-        ? h(
-            'div',
-            { class: 'spells-options' },
-            h(
-              'label',
-              { class: 'field' },
-              h('span', null, 'Un sort tous les'),
-              h(
-                'select',
-                { class: 'input', 'aria-label': 'Fréquence des sorts', onchange: (e: Event) => update({ everyTurns: Number((e.target as HTMLSelectElement).value) }) },
-                ...[0, 1, 2, 3, 4, 5, 6, 8, 10].map((n) => h('option', { value: String(n), selected: n === cfg.everyTurns }, n === 0 ? 'jamais (pas de gain par tour)' : n === 1 ? 'tour' : `${n} tours`)),
-              ),
-            ),
-            check('Un sort à chaque pièce adverse coulée', cfg.onSink, (v) => update({ onSink: v })),
-            h('h3', null, `Sorts qui peuvent apparaître (${cfg.pool.length}/${SPELLS.length})`),
-            h(
-              'div',
-              { class: 'btn-row' },
-              h('button', { class: 'btn btn-ghost btn-sm', onclick: () => update({ pool: SPELLS.map((s) => s.id) }) }, 'Tous'),
-              h('button', { class: 'btn btn-ghost btn-sm', onclick: () => update({ pool: [] }) }, 'Aucun'),
-            ),
-            ...SPELLS.map((sp) =>
-              check(`${sp.name}${(sp.minPlayers ?? 2) > 2 ? ` (${sp.minPlayers}+ joueurs)` : ''}`, cfg.pool.includes(sp.id), (v) => update({ pool: v ? [...cfg.pool, sp.id] : cfg.pool.filter((x) => x !== sp.id) }), sp.desc),
-            ),
-            cfg.pool.length === 0 ? h('p', { class: 'error small' }, 'Aucun sort n’apparaîtra tant que la liste est vide.') : null,
-          )
-        : null,
-    );
-  }
-
-  // ---------- chrono par tour ----------
-  function turnLimitSection(): HTMLElement {
-    const current = turnLimit();
-    return h(
-      'section',
-      { class: 'paper-card turn-limit-settings' },
-      h('h2', { class: 'section-title' }, 'Chrono par tour'),
-      h('p', { class: 'muted small' }, 'Si le temps est écoulé, le tour passe au joueur suivant sans action. Seul le téléphone qui crée la partie décide : les autres suivent son réglage. Contre le robot, seul ton tour est chronométré.'),
-      h(
-        'label',
-        { class: 'field' },
-        h('span', null, 'Chrono par tour'),
-        h(
-          'select',
-          {
-            class: 'input',
-            'aria-label': 'Chrono par tour',
-            onchange: (e: Event) => {
-              saveTurnLimit(Number((e.target as HTMLSelectElement).value));
-              render();
-            },
-          },
-          ...TURN_LIMITS.map((n) => h('option', { value: String(n), selected: n === current }, turnLimitLabel(n))),
-        ),
-      ),
-    );
   }
 
   // ---------- réactions émojis ----------
@@ -259,19 +184,18 @@ export function renderSettings(onBack: () => void): HTMLElement {
 
   // ---------- accueil des réglages ----------
   function homeView(): HTMLElement {
-    const active = activeSetId();
+    return h('main', { class: 'scroll' }, themeSection(), fxLevelSection(render), fxSection(render), emotesSection());
+  }
+
+  // ---------- jeux de pièces et formes ----------
+  function piecesView(): HTMLElement {
+    const active = currentSetId();
     const sets = allSets();
     const shapes = customShapes();
     return h(
       'main',
       { class: 'scroll' },
-      themeSection(),
-      turnLimitSection(),
-      emotesSection(),
-      fxSection(),
-      modesSection((id) => go({ kind: 'mode', id })),
-      spellsSection(),
-      h('h2', { class: 'section-title' }, 'Jeu de pièces des nouvelles parties'),
+      h('h2', { class: 'section-title' }, opts.part === 'pieces' ? 'Jeu de pièces du style' : 'Jeu de pièces des nouvelles parties'),
       h('p', { class: 'muted small' }, 'Le téléphone qui crée la partie choisit le jeu ; les autres le voient et l’acceptent avant de placer leurs pièces.'),
       h(
         'div',
@@ -290,7 +214,7 @@ export function renderSettings(onBack: () => void): HTMLElement {
                 'aria-checked': checked ? 'true' : 'false',
                 disabled: errs.length > 0,
                 onclick: () => {
-                  setActiveSet(set.id);
+                  chooseSet(set.id);
                   render();
                 },
               },
@@ -530,7 +454,7 @@ export function renderSettings(onBack: () => void): HTMLElement {
       h('label', { class: 'field' }, h('span', null, 'Nom du jeu'), nameInput),
       sizeField,
       h('p', { class: `set-stats ${errs.length ? 'bad' : 'good'}`, role: 'status' }, `${pieces} pièce${pieces > 1 ? 's' : ''} · ${cells} case${cells > 1 ? 's' : ''} sur ${size * size} (${maxCellsFor(size)} au plus)`),
-      errs.length && activeSetId() === set.id ? h('p', { class: 'error small', role: 'alert' }, 'C’est ton jeu actif : tant qu’il n’est pas valide, les nouvelles parties se joueront avec Classique (10 × 10).') : null,
+      errs.length && currentSetId() === set.id ? h('p', { class: 'error small', role: 'alert' }, 'C’est ton jeu actif : tant qu’il n’est pas valide, les nouvelles parties se joueront avec Classique (10 × 10).') : null,
       errs.length ? h('ul', { class: 'error-list' }, ...errs.map((e) => h('li', null, e))) : h('p', { class: 'ok-text small' }, `Jeu valide : il tient sur la grille de ${size} × ${size}.`),
       h('ul', { class: 'entry-list' }, ...rows),
       h('button', { class: 'btn btn-secondary', onclick: addPiece }, icon(ICONS.plus), 'Ajouter une pièce'),
@@ -540,7 +464,7 @@ export function renderSettings(onBack: () => void): HTMLElement {
           class: 'btn btn-primary',
           disabled: errs.length > 0,
           onclick: () => {
-            setActiveSet(set.id);
+            chooseSet(set.id);
             toast(`« ${set.name} » sera utilisé pour les nouvelles parties.`, 'ok');
             go({ kind: 'home' });
           },
