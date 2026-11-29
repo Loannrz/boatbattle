@@ -86,7 +86,7 @@ export function unlockAudio(): boolean {
       if (!C) return false;
       ctx = new C();
     }
-    if (ctx.state === 'suspended') void ctx.resume();
+    if (ctx.state !== 'running') void Promise.resolve(ctx.resume()).catch(() => undefined); // suspendu (ou « interrupted » sur iOS) : on retente à chaque geste
     return true;
   } catch {
     ctx = null;
@@ -94,14 +94,21 @@ export function unlockAudio(): boolean {
   }
 }
 
-/** Écoute le premier geste du joueur pour préparer le son (si l'option est allumée à ce moment-là). */
+/** Gestes qui comptent comme activation sur iOS et Android (un `pointerdown` au doigt n'en est pas un). */
+const UNLOCK_EVENTS = ['pointerup', 'touchend', 'click', 'keydown'] as const;
+
+/**
+ * Écoute les gestes du joueur pour préparer le son (si l'option est allumée à ce moment-là). À chaque geste,
+ * tant que le contexte n'est pas `running`, on retente `resume()` ; les écouteurs partent une fois `running`.
+ * Aucun contexte n'est créé hors geste.
+ */
 export function armAudioUnlock(): void {
   if (typeof document === 'undefined') return;
   const on = () => {
-    if (ctx) return;
     unlockAudio();
+    if (ctx && ctx.state === 'running') for (const ev of UNLOCK_EVENTS) document.removeEventListener(ev, on);
   };
-  for (const ev of ['pointerdown', 'keydown'] as const) document.addEventListener(ev, on, { passive: true });
+  for (const ev of UNLOCK_EVENTS) document.addEventListener(ev, on, { passive: true });
 }
 
 /** Joue un son si l'option est allumée et si le contexte audio existe déjà (donc après un geste). */

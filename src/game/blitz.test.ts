@@ -159,7 +159,8 @@ describe('Blitz : chrono et sorts', () => {
     expect(a.cast('freeze', {}, undefined, 1)).toBe(true);
     await flush();
     expect(a.isMyTurn).toBe(true);
-    expect(a.clockInfo!.ms).toBeGreaterThan(14_000); // chrono repart après un Gel
+    expect(a.clockInfo!.ms).toBeLessThan(6_000); // Blitz : le temps restant est repris après un Gel
+    expect(a.clockInfo!.ms).toBeGreaterThan(3_000);
     expect(a.cast('radar', { axis: 'row', index: 3 }, undefined, 2)).toBe(true);
     await flush();
     expect(a.state.spells.length).toBe(1); // everyTurns = 1 : un sort gagné pour le radar (le Gel ne compte pas)
@@ -295,5 +296,34 @@ describe('Blitz : robot et téléphone passé', () => {
     const st = freshState('bot', 0, 'Moi', newGameId(), CLASSIC_SET, cfg, ['Moi', 'Robot'], 0, 'blitz');
     st.sandbox = true;
     expect(new PlayerSession(st).turnLimit).toBe(0);
+  });
+});
+
+describe('Blitz : le chrono imposé ne se rechargeant pas après un coup qui garde la main', () => {
+  it('Gel : temps restant repris, et seul le téléphone du joueur actif fait passer le tour à l’expiration', async () => {
+    const { sessions: [a, b, c], errors } = await modeGame(3, 'blitz', { spellCfg: { ...cfg, pool: ['radar', 'freeze'], everyTurns: 1 } });
+    a.state.spells = ['freeze', 'radar'];
+    await sec(10);
+    expect(a.cast('freeze', {}, undefined, 1)).toBe(true);
+    await flush();
+    expect(a.isMyTurn).toBe(true);
+    expect(a.clockInfo!.ms).toBeLessThan(6_000);
+    await sec(6); // les 15 s du tour sont écoulées au total : A passe, et lui seul décide
+    await flush();
+    expect(a.state.log.at(-1)!.action.kind).toBe('pass');
+    expect(a.state.log.at(-1)!.by).toBe(0);
+    expect(b.state.log.length).toBe(a.state.log.length);
+    expect(c.state.log.length).toBe(a.state.log.length);
+    expect(errors.flat()).toEqual([]);
+  });
+
+  it('hors Blitz, Gel repart toujours de la durée complète', async () => {
+    const { sessions: [a], errors } = await modeGame(3, 'standard', { limit: 60, spellCfg: { ...cfg, pool: ['radar', 'freeze'], everyTurns: 1 } });
+    a.state.spells = ['freeze', 'radar'];
+    await sec(10);
+    expect(a.cast('freeze', {}, undefined, 1)).toBe(true);
+    await flush();
+    expect(a.clockInfo!.ms).toBeGreaterThan(59_000);
+    expect(errors.flat()).toEqual([]);
   });
 });

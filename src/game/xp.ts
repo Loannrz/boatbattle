@@ -30,8 +30,9 @@ export const LEVEL_EXPONENT = 1.5;
 export const LEVEL_MAX = 99;
 
 /** Expérience gagnée sur une partie. */
-export function gameXp(g: Pick<GameSummary, 'won' | 'n' | 'ok' | 'ctx'>): number {
-  const base = XP_RULES.game + (g.won ? XP_RULES.win + XP_RULES.winPerExtraFoe * Math.max(0, g.n - 2) : XP_RULES.loss) + Math.min(g.ok, XP_RULES.claimCap) * XP_RULES.claim;
+export function gameXp(g: Pick<GameSummary, 'won' | 'n' | 'ok' | 'ctx'> & { gm?: string }): number {
+  const foes = g.gm === 'teams' ? Math.min(g.n, 3) : g.n; // Équipes : 2 adversaires (le coéquipier ne compte pas), comme à 3 joueurs
+  const base = XP_RULES.game + (g.won ? XP_RULES.win + XP_RULES.winPerExtraFoe * Math.max(0, foes - 2) : XP_RULES.loss) + Math.min(g.ok, XP_RULES.claimCap) * XP_RULES.claim;
   return g.ctx === 'bot' ? Math.round(base * XP_RULES.botFactor) : base;
 }
 

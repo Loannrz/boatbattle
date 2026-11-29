@@ -252,6 +252,28 @@ describe('Amiral : réseau, sauvegarde, revanche', () => {
     expect(back.admiralValid(back.admiral)).toBe(true);
   });
 
+  it('sauvegarde abîmée : le nouvel amiral tiré au hasard n’est jamais une pièce déjà coulée', async () => {
+    const stores = [new MemStore(), new MemStore()];
+    const { sessions: [a, b] } = await modeGame(2, 'admiral', { stores, beforeReady: pick() });
+    const others = b.state.placement.map((p) => p.pieceId).filter((id) => id !== 'barre3.bleu.1');
+    for (const id of others) {
+      expect(sink(a, b, id)).toBe(true);
+      await flush();
+      expect(shootSomewhere(b, 0)).toBe(true);
+      await flush();
+    }
+    expect(b.isAlive(1)).toBe(true);
+    const key = 'k1';
+    const raw = JSON.parse(stores[1]!.getItem(key)!);
+    raw.admiral = 'inconnue.9'; // forme correcte mais pièce qui n'existe pas
+    stores[1]!.setItem(key, JSON.stringify(raw));
+    for (let k = 0; k < 10; k++) {
+      const back = PlayerSession.load(stores[1]!, key)!;
+      expect(back.admiral).toBe('barre3.bleu.1'); // la seule pièce encore à flot
+      expect(back.mySunk.has(back.admiral!)).toBe(false);
+    }
+  });
+
   it('revanche : l’amiral se rechoisit ; avec désavantage, une pièce retirée ne peut pas être l’amiral', async () => {
     const { sessions } = await modeGame(2, 'admiral', { beforeReady: pick() });
     const [a, b] = sessions;

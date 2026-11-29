@@ -11,7 +11,7 @@
  * qu'on se passe de main en main (comme l'écran Mes parties, qui n'y parle ni de victoire ni de défaite).
  */
 
-import { DEFAULT_MODE, MAX_GRID_SIZE, MIN_GRID_SIZE, MODE_IDS, gridSizeOf, isPass, lasersIn, parseMode, wonGame, type GameModeId, type PieceSet } from '../engine';
+import { DEFAULT_MODE, MAX_GRID_SIZE, MIN_GRID_SIZE, MODE_IDS, gridSizeOf, isPass, lasersIn, parseMode, sameTeam, wonGame, type GameModeId, type PieceSet } from '../engine';
 import { finalRanking, fogActive, loadHistory, replaySession, type HistGame } from './history';
 import type { KeyValueStore } from './session';
 import { gameXp } from './xp';
@@ -156,7 +156,7 @@ export function summarizeGame(g: HistGame, set: PieceSet): GameSummary | null {
   }
   const foes: Foe[] = [];
   g.names.forEach((name, i) => {
-    if (i !== me) foes.push({ name: cleanName(name) || `Joueur ${i + 1}`, rank: rankOf(i) });
+    if (i !== me && !sameTeam(effectiveMode(g), me, i)) foes.push({ name: cleanName(name) || `Joueur ${i + 1}`, rank: rankOf(i) }); // Équipes : le coéquipier n'est pas un adversaire
   });
   return {
     id: g.id,

@@ -941,7 +941,8 @@ function shootTab(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
   }
 
   // Historique court : seulement mes coups (sur la grille ouverte s'il y en a une). Les coups reçus sont dans « Mon plateau ».
-  const hist = myShotHistory(st.log, st.me, target);
+  // À deux, `target` est toujours l'adversaire : sans filtre de grille, mes sorts sur moi-même (Tempête, Écho…) restent listés.
+  const hist = myShotHistory(st.log, st.me, multi ? target : null);
   const histTitle = multi && target !== null ? `Mes coups sur ${session.nameOf(target)}` : 'Mes coups';
   parts.push(
     h(
@@ -950,12 +951,20 @@ function shootTab(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
       h('h3', null, histTitle),
       hist.recent.length === 0 ? h('p', { class: 'muted small' }, 'Aucun coup pour l’instant.') : historyList(hist.recent, session, cat),
       hist.older.length
-        ? h('details', { class: 'history-older' }, h('summary', null, `Coups plus anciens (${hist.older.length})`), historyList(hist.older, session, cat))
+        ? olderHistory(app, `Coups plus anciens (${hist.older.length})`, historyList(hist.older, session, cat))
         : null,
       session.gameMode !== 'fog' ? h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => app.setUi({ tab: 'board' }) }, icon(ICONS.eye), 'Coups reçus : voir Mon plateau') : null,
     ),
   );
   return h('div', { class: 'tab-content' }, ...parts);
+}
+
+/** « Coups plus anciens » : reste ouvert d'un rendu à l'autre (l'écran est redessiné à chaque message reçu). */
+function olderHistory(app: App, title: string, list: HTMLElement): HTMLElement {
+  const d = h('details', { class: 'history-older' }, h('summary', null, title), list) as HTMLDetailsElement;
+  d.open = app.ui.historyOpen === true;
+  d.addEventListener('toggle', () => (app.ui.historyOpen = d.open));
+  return d;
 }
 
 /** Grille adverse agrandie : viser et tirer. */

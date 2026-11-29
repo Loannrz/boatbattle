@@ -23,10 +23,12 @@ jobs:
           URL: ${{ vars.VITE_SUPABASE_URL }}
           KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
         run: |
-          if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "Variables VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY absentes : rien à faire."; exit 0; fi
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "::warning::Variables VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY absentes : rien à faire."; exit 0; fi
           code=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $KEY" "$URL/rest/v1/keepalive?select=id&limit=1")
-          echo "Table keepalive : HTTP $code"
-          code2=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $KEY" "$URL/rest/v1/")
-          echo "API REST : HTTP $code2"
-          # Un projet en pause ne répond plus (5xx ou 540) : on le signale par un échec visible dans l'onglet Actions.
-          case "$code2" in 2*|4*) exit 0 ;; *) echo "Le projet ne répond pas : il est peut-être en pause."; exit 1 ;; esac
+          echo "Lecture de la table keepalive : HTTP $code"
+          case "$code" in
+            2*) echo "Base lue : le projet compte comme actif." ;;
+            404) echo "::warning::Table keepalive absente : le projet a répondu, mais la base n'a pas été lue. Crée la table (README, « À savoir sur le plan gratuit ») pour un anti-pause sûr." ;;
+            401|403) echo "::error::Clé publique refusée ($code) : vérifie la variable VITE_SUPABASE_ANON_KEY du dépôt."; exit 1 ;;
+            *) echo "::error::Le projet ne répond pas ($code) : il est peut-être en pause (Resume project dans le tableau de bord Supabase)."; exit 1 ;;
+          esac

@@ -611,8 +611,10 @@ export class PlayerSession {
     if (this.remotePause !== null && this.remotePause !== n) this.remotePause = null;
     if (!s.clock || s.clock.n !== n) {
       // Tir de face : le sort ne prend pas le tour, le temps restant est repris (même tour) au lieu de repartir de zéro.
+      // Blitz : le chrono est imposé, donc tout coup qui garde la main (Gel, Écho, Assurance, déclaration fausse assurée) reprend aussi le temps restant.
       const prev = s.clock;
-      const carry = !!prev && prev.n === n - 1 && frontArmedAt(s.log, n, cur);
+      const keptHand = s.gameMode === 'blitz' && n > 0 && s.log[n - 1]?.by === cur && keepsTurnAt(s.log, n - 1);
+      const carry = !!prev && prev.n === n - 1 && (frontArmedAt(s.log, n, cur) || keptHand);
       s.clock = { n, left: carry && prev ? Math.max(1000, clockLeft(prev, now)) : this.turnLimit * 1000, since: now };
     }
     const mine = cur === s.me;
@@ -1295,12 +1297,13 @@ export class PlayerSession {
     return catalogOf(set).pieces.some((p) => p.id === id && !removed.has(p.id));
   }
 
-  /** Amiral tiré au hasard parmi mes pièces (robot, ou « Prêt » sans choix). */
+  /** Amiral tiré au hasard parmi mes pièces à flot (robot, ou « Prêt » sans choix, ou sauvegarde abîmée). Aucune à flot : null. */
   randomAdmiral(): string | null {
     const set = this.state.pieceSet;
     if (!set) return null;
     const removed = this.removedOf(this.state.me);
-    const pool = catalogOf(set).pieces.filter((p) => !removed.has(p.id));
+    const sunk = this.mySunk; // une pièce déjà coulée ne peut plus être l'amiral : le joueur deviendrait impossible à éliminer
+    const pool = catalogOf(set).pieces.filter((p) => !removed.has(p.id) && !sunk.has(p.id));
     return pool.length ? pool[Math.min(pool.length - 1, Math.floor(this.random() * pool.length))].id : null;
   }
 

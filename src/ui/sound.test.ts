@@ -72,3 +72,44 @@ describe('sons synthétisés', () => {
     expect(Ctor).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('déverrouillage audio sur téléphone', () => {
+  it('écoute pointerup / touchend / click / keydown (pas pointerdown), réessaie resume() à chaque geste et se détache une fois « running »', async () => {
+    vi.resetModules();
+    const { armAudioUnlock } = await import('./sound');
+    vi.stubGlobal('localStorage', { getItem: (k: string) => (k === 'bb.fx.sounds' ? 'on' : null), setItem: () => undefined, removeItem: () => undefined });
+    const handlers = new Map<string, () => void>();
+    vi.stubGlobal('document', {
+      addEventListener: (ev: string, fn: () => void) => void handlers.set(ev, fn),
+      removeEventListener: (ev: string, fn: () => void) => void (handlers.get(ev) === fn && handlers.delete(ev)),
+    });
+    let created = 0;
+    let resumes = 0;
+    const acceptAt = 3; // le 3e resume() réussit seulement
+    const Ctor = vi.fn(function (this: { state: string; resume: () => Promise<void> }) {
+      created++;
+      this.state = 'suspended';
+      this.resume = () => {
+        resumes++;
+        if (resumes >= acceptAt) this.state = 'running';
+        return Promise.resolve();
+      };
+    });
+    vi.stubGlobal('window', { AudioContext: Ctor });
+    armAudioUnlock();
+    expect([...handlers.keys()].sort()).toEqual(['click', 'keydown', 'pointerup', 'touchend']);
+    expect(created).toBe(0); // rien hors geste
+    handlers.get('pointerup')!();
+    expect(created).toBe(1);
+    expect(resumes).toBe(1);
+    expect(handlers.size).toBe(4); // pas encore « running » : on garde les écouteurs
+    handlers.get('touchend')!();
+    expect(resumes).toBe(2);
+    expect(handlers.size).toBe(4);
+    handlers.get('click')!();
+    expect(resumes).toBe(3); // le contexte passe « running » : les écouteurs sont retirés
+    expect(handlers.size).toBe(0);
+    expect(created).toBe(1);
+  });
+});
+

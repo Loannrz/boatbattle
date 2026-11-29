@@ -34,7 +34,7 @@ import { checkAchievementsSoon } from './achievementToast';
 import { renderHistory } from './screens/history';
 import { HistoryRecorder } from '../game/history';
 import { activeSet, gameModeSetting, spellConfig } from './library';
-import { modeSeats, resolveMode } from '../engine/modes';
+import { resolveMode } from '../engine/modes';
 import { handicapSentence } from './handicapView';
 import { fx } from './fx';
 import { showVersus, type VersusHandle } from './versus';
@@ -58,6 +58,8 @@ export interface UiState {
   picking?: boolean;
   /** À 3 ou 4 joueurs : grille adverse agrandie (cible) dans Tirer et Carnet ; null = vue d'ensemble. */
   target: PlayerIndex | null;
+  /** Onglet Tirer : « Coups plus anciens » ouvert (gardé d'un rendu à l'autre). */
+  historyOpen?: boolean;
 }
 
 export interface GameCtx {
@@ -480,8 +482,9 @@ export class App {
         return s;
       },
       hostGame: () => {
-        // Partie jumelée : le nombre de joueurs du mode des Réglages (Équipes 2 contre 2 : 4 places, jamais 2)
-        const s = createHostSession(hostSetupFromSettings(name, defaultGameName(name), modeSeats(gameModeSetting(), 2), true, true), store, keyFor('online', 0));
+        // Partie jumelée : deux chercheurs, donc 2 places. Un mode qui demande plus de joueurs (Équipes 2 contre 2)
+        // repasse en Standard (resolveMode) : la partie démarre tout de suite au lieu d'attendre deux inconnus de plus.
+        const s = createHostSession(hostSetupFromSettings(name, defaultGameName(name), 2, true, true), store, keyFor('online', 0));
         s.setMyProfile(profile);
         return new HostGame(deps, s);
       },
@@ -492,7 +495,8 @@ export class App {
       if (r.kind === 'guest') this.adoptGuest(r.session, r.hub);
       buzz(40);
       const more = session.seats - session.state.players.length; // Équipes : la partie jumelée attend encore des joueurs
-      toast(r.kind === 'host' ? (more > 0 ? `Adversaire trouvé : en attente de ${more > 1 ? `${more} joueurs` : 'un joueur'} de plus.` : 'Adversaire trouvé : la partie démarre avec tes réglages.') : `Partie trouvée : ${r.ad.name}.`, 'ok', 4000);
+      const downgraded = r.kind === 'host' && session.gameMode !== gameModeSetting(); // mode à 4 joueurs : partie à deux en Standard
+      toast(r.kind === 'host' ? (more > 0 ? `Adversaire trouvé : en attente de ${more > 1 ? `${more} joueurs` : 'un joueur'} de plus.` : downgraded ? 'Adversaire trouvé : ton mode demande plus de joueurs, la partie se joue en Standard.' : 'Adversaire trouvé : la partie démarre avec tes réglages.') : `Partie trouvée : ${r.ad.name}.`, 'ok', 4000);
       this.ui = defaultUi();
       this.enterOnlineGame(session);
     };

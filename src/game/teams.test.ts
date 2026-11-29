@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import { CLASSIC_SET } from '../config/pieces';
 import { TEAMS, forcedTargetAt, modeAllowed, modeDef, modeSeats, outcomeOf, rankingOf, resolveMode, sameTeam, teamOf, wonGame, type ModeTurn, type PieceSet } from '../engine';
-import { summarizeGame } from './career';
+import { friendResults, summarizeGame } from './career';
+import { gameXp } from './xp';
 import { HistoryRecorder } from './history';
 import { parseAd, serializeAd, type GameAd } from './lobby';
 import { appFingerprint, type PlayerIndex } from './protocol';
@@ -254,6 +255,27 @@ describe('Équipes : victoire, classement, revanche, historique', () => {
       const sum = summarizeGame(g, MINI)!;
       expect(sum.won).toBe(i === 0 || i === 2);
     }
+  });
+
+  it('carrière : le coéquipier n’est ni un adversaire battu ni un adversaire vainqueur, et l’XP compte 2 adversaires', async () => {
+    const { sessions } = await modeGame(4, 'teams', { set: MINI });
+    const recs = sessions.map(() => new HistoryRecorder(new MemStore()));
+    sessions.forEach((s, i) => recs[i].sync([s]));
+    await playToEnd(sessions);
+    for (const [i, s] of sessions.entries()) {
+      const sum = summarizeGame(recs[i].sync([s])!, MINI)!;
+      const mate = (i + 2) % 4;
+      expect(sum.foes).toHaveLength(2);
+      expect(sum.foes.map((f) => f.name)).not.toContain(sessions[0].state.players[mate]);
+      expect(friendResults(sum).length).toBeLessThanOrEqual(2);
+      expect(gameXp(sum)).toBe(gameXp({ ...sum, n: 3, gm: 'standard' }));
+    }
+  });
+
+  it('XP : une victoire d’équipe vaut une victoire à 3 joueurs, pas à 4', () => {
+    const base = { won: true, ok: 0, ctx: 'online' } as const;
+    expect(gameXp({ ...base, n: 4, gm: 'teams' })).toBe(gameXp({ ...base, n: 3, gm: 'standard' }));
+    expect(gameXp({ ...base, n: 4, gm: 'standard' })).toBeGreaterThan(gameXp({ ...base, n: 4, gm: 'teams' }));
   });
 
   it('reconnexion : un joueur coupé rattrape les tours manqués, le journal est identique', async () => {
