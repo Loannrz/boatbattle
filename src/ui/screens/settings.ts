@@ -29,6 +29,7 @@ import { themeSection } from '../themeView';
 import { fxLevelSection, fxSection } from '../fxView';
 import { pieceColorCss } from '../themes';
 import { emotesEnabled, saveEmotesEnabled } from '../storage';
+import { headIcon } from '../headIcon';
 import {
   activeSetId,
   allSets,
@@ -127,7 +128,7 @@ export function renderSettings(onBack: () => void, opts: SettingsPart = { part: 
   };
 
   const header = (title: string, back: () => void) =>
-    h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', 'aria-label': 'Retour', onclick: back }, icon(ICONS.chevronLeft)), h('h1', null, title));
+    h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', 'aria-label': 'Retour', onclick: back }, icon(ICONS.chevronLeft)), h('h1', null, headIcon(title), title));
 
   const FOCUSABLE = 'input, select, textarea, button';
 

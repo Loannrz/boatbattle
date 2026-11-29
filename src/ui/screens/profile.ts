@@ -20,6 +20,7 @@ import { confirmBox, h, icon, toast } from '../dom';
 import { ICONS } from '../icons';
 import { PI, choiceGrid, fmt, plural, progressBar, svgBox, type ChoiceGrid, type ChoiceItem } from '../profileUi';
 import { store } from '../storage';
+import { headIcon } from '../headIcon';
 import { renderAchievements } from './achievements';
 
 /** Ce que l'écran demande à l'appli. */
@@ -434,7 +435,7 @@ export function renderProfileScreen(host: ProfileHost, start: View = 'profile'):
         'header',
         { class: 'topbar' },
         h('button', { class: 'icon-btn', 'aria-label': 'Retour à l’accueil', onclick: () => host.goHome() }, icon(ICONS.chevronLeft)),
-        h('h1', { class: 'grow' }, 'Profil'),
+        h('h1', { class: 'grow' }, headIcon('Profil'), 'Profil'),
         h('button', { class: 'icon-btn', 'aria-label': 'Voir les succès', onclick: () => show('achievements') }, icon(PI.trophy)),
       ),
       h(

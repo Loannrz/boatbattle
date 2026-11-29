@@ -32,7 +32,7 @@ import { isReflected } from '../../game/protocol';
 import { createBoard, describePieces, edgeAt, type BoardPiece, type EdgeShade, type SinkFx } from '../boardView';
 import { applyDrag, attachMarkDrag, inGrid } from '../markDrag';
 import { confirmBox, h, icon, modal, toast } from '../dom';
-import { ICONS } from '../icons';
+import { ICONS, icon3d } from '../icons';
 import { pieceColorCss } from '../themes';
 import { allSets, isBuiltinSet, setErrors } from '../library';
 import { createPieceEditor, pieceName } from '../pieceEditor';
@@ -1310,6 +1310,7 @@ export function renderOver(app: App, ctx: GameCtx, session: PlayerSession): HTML
       h(
         'div',
         { class: `result-hero ${won ? 'won' : 'lost'}` },
+        icon3d(won ? 'trophy' : 'ship'),
         h('h1', null, winnerName && !won ? `${winnerName} gagne` : won ? 'Victoire' : 'Défaite'),
         h('p', null, subtitle),
       ),

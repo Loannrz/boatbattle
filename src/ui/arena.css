@@ -10,6 +10,8 @@
 
 :root {
   --display: 'Lilita One', 'Newsreader', Georgia, 'Times New Roman', serif;
+  /* Tout titre qui utilisait l'ancienne police à empattements passe en police d'affichage : une seule hiérarchie. */
+  --serif: var(--display);
   --press: 4px;
   --radius: 14px;
   --radius-sm: 12px;
@@ -300,7 +302,24 @@ h3,
   justify-content: center;
   gap: 14px;
   text-align: left;
-  padding: 2px 0 6px;
+  /* de la place sous le titre : les vagues et le rayon vivent dans cette bande, jamais derrière le texte */
+  padding: 2px 0 30px;
+}
+.hero-scene {
+  inset: auto -16px 0;
+  height: 34px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 35%, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 35%, #000 100%);
+}
+.hero-waves.w1 {
+  bottom: 12px;
+}
+.hero-waves.w2 {
+  bottom: 0;
+}
+.hero-beam {
+  top: auto;
+  bottom: 21px;
 }
 .hero-text {
   min-width: 0;
@@ -803,4 +822,360 @@ h3,
   font-family: var(--display);
   font-weight: 400;
   font-style: normal;
+}
+
+/* ---------- Finitions (passe de vérification écran par écran) ---------- */
+:root[data-theme='arene'] .hero-waves {
+  color: var(--bar-a);
+}
+:root[data-theme='arene'] .hero-waves.w1 {
+  opacity: 0.45;
+}
+:root[data-theme='arene'] .hero-waves.w2 {
+  opacity: 0.7;
+}
+
+/* Barres de titre : petite icône 3D devant le titre */
+:root .topbar h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+:root .topbar h1 .ic3d {
+  width: 34px;
+  height: 34px;
+  margin: -4px 0;
+}
+:root .topbar.game-top .turn {
+  display: block;
+}
+
+/* Barre de jeu : un seul message de tour (le bandeau dessous le porte déjà, et c'est lui qui annonce aux lecteurs d'écran) */
+.screen:has(> .turn-wrap .turn-banner) .game-top .turn,
+.screen:has(.turn-banner) .game-top .turn:not(:only-child) {
+  display: none;
+}
+:root .game-top .players {
+  font-size: 0.95rem;
+  color: var(--on-bar);
+}
+:root .game-top .players .pchip {
+  font-weight: 600;
+}
+/* le bandeau pulse (échelle 1,01) : on coupe ce qui dépasse pour ne jamais créer de défilement horizontal */
+.turn-wrap {
+  overflow: clip;
+}
+
+/* Onglets du bas : jamais de retour à la ligne, libellés réduits quand il y en a cinq */
+:root .tab {
+  white-space: nowrap;
+  min-width: 0;
+}
+.tabbar:has(> .tab:nth-child(5)) .tab {
+  font-size: 0.82rem;
+  letter-spacing: 0;
+}
+
+/* Choix d'un sort (fenêtres de paramètres) : les colonnes ne dépassent plus de la fenêtre */
+.pick-grid > * {
+  min-width: 0;
+}
+:root .pick-btn {
+  padding: 8px 6px;
+  font-size: 1rem;
+  line-height: 1.1;
+  text-align: center;
+}
+.cell-picker {
+  max-width: 100%;
+}
+
+/* Trajet du laser : halo large et translucide sous le fil, sans filtre ; éteint avec « Halo du laser » */
+.laser-halo {
+  fill: none;
+  stroke: var(--thread);
+  stroke-width: calc(var(--laser-width) * 3.4);
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  opacity: 0.3;
+  pointer-events: none;
+}
+.laser-halo.dim {
+  opacity: 0.12;
+}
+:root[data-fx-laser-glow='off'] .laser-halo {
+  display: none;
+}
+.laser {
+  stroke-width: calc(var(--laser-width) * 1.25);
+}
+
+/* ---------- Fin de partie : ruban en grand, trophée ---------- */
+:root .result-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 12px 10px;
+}
+:root .result-hero > .ic3d {
+  width: 112px;
+  height: 112px;
+  margin-bottom: -10px;
+  position: relative;
+  z-index: 1;
+}
+:root .result-hero.lost > .ic3d {
+  opacity: 0.85;
+}
+:root .result-hero h1 {
+  position: relative;
+  isolation: isolate;
+  margin: 0 18px;
+  padding: 6px 30px 8px;
+  font-size: 2.6rem;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--on-gold);
+  background: linear-gradient(180deg, var(--gold-hi), var(--gold) 55%, var(--gold-lo));
+  border: 3px solid var(--outline);
+  border-radius: 8px;
+  box-shadow: inset 0 2px 0 var(--gloss), 0 5px 0 var(--outline), 0 12px 14px -6px var(--drop);
+  text-shadow: 0 2px 0 color-mix(in srgb, var(--gold-hi) 70%, white);
+}
+:root .result-hero.lost h1 {
+  color: var(--on-ribbon);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ribbon) 80%, white), var(--ribbon) 55%, var(--ribbon-lo));
+  text-shadow: 0 2px 0 var(--ribbon-lo);
+}
+.result-hero h1::before,
+.result-hero h1::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 14px;
+  width: 38px;
+  height: 100%;
+  background: var(--gold-lo);
+  border: 3px solid var(--outline);
+}
+.result-hero.lost h1::before,
+.result-hero.lost h1::after {
+  background: var(--ribbon-lo);
+}
+.result-hero h1::before {
+  left: -26px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 36% 50%);
+}
+.result-hero h1::after {
+  right: -26px;
+  clip-path: polygon(0 0, 100% 0, 64% 50%, 100% 100%, 0 100%);
+}
+:root .result-hero p {
+  margin: 22px 0 0;
+  max-width: 28ch;
+  color: var(--graphite);
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-fx-screen-transitions='off']) .result-hero > .ic3d {
+    animation: result-pop 520ms var(--ease-spring) 80ms backwards;
+  }
+  :root:not([data-fx-screen-transitions='off']) .result-hero h1 {
+    animation: result-pop 420ms var(--ease-spring) 220ms backwards;
+  }
+}
+@keyframes result-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}
+/* classement et chiffres de la partie */
+:root .ranking li.is-me {
+  background: linear-gradient(180deg, var(--accent-soft), transparent 80%), var(--paper);
+  border-color: var(--outline);
+  box-shadow: inset 0 0 0 2px var(--accent), inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline);
+}
+:root .ranking .rank {
+  font-size: 1.25rem;
+  min-width: 1.8em;
+  color: var(--gold);
+}
+:root .ranking li:first-child .rank {
+  font-size: 1.5rem;
+}
+:root .stats div {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  text-align: center;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--paper) 90%, white), var(--paper));
+}
+:root .stats dd {
+  font-size: 1.9rem;
+  line-height: 1.1;
+  color: var(--gold);
+}
+:root .stats dt {
+  color: var(--graphite);
+  font-weight: 600;
+  line-height: 1.2;
+}
+:root .over h3 {
+  font-size: 1.25rem;
+  text-align: center;
+}
+
+/* ---------- Cartes de styles de partie ---------- */
+.style-head > .ic3d {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-top: 2px;
+}
+:root .style-card .set-name strong {
+  font-family: var(--display);
+  font-weight: 400;
+  font-size: 1.2rem;
+  line-height: 1.15;
+}
+:root .style-card .set-name small {
+  color: var(--graphite);
+  font-weight: 600;
+  line-height: 1.3;
+}
+:root .style-card .card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 2px solid var(--line);
+  padding-top: 10px;
+  margin-top: 4px;
+}
+:root .style-card .card-actions .btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 2px solid var(--outline);
+  margin-bottom: 0;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--paper-3) 80%, white), var(--paper-3));
+  color: var(--ink);
+  box-shadow: inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline);
+  text-shadow: none;
+}
+:root .style-card .card-actions .btn:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: inset 0 2px 0 var(--gloss), 0 0 0 var(--outline);
+}
+:root .style-card .card-actions .btn-primary {
+  flex-basis: 100%;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, white), var(--accent) 55%, color-mix(in srgb, var(--accent) 88%, black));
+  color: var(--on-accent);
+}
+:root .style-card .card-actions .btn-ghost:disabled {
+  flex-basis: 100%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: none;
+  border-color: var(--accent);
+  opacity: 1;
+  filter: none;
+}
+:root .style-card .card-actions .danger-text {
+  color: var(--danger);
+  background: var(--danger-faint);
+}
+.style-move .icon-btn {
+  border: 2px solid var(--outline);
+  border-radius: 12px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--paper-3) 80%, white), var(--paper-3));
+  color: var(--ink);
+  box-shadow: inset 0 2px 0 var(--gloss), 0 2px 0 var(--outline);
+}
+.style-move .icon-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: none;
+}
+:root .style-card.active {
+  border-color: var(--outline);
+  box-shadow: inset 0 0 0 3px var(--accent), inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline), 0 7px 10px -3px var(--drop);
+}
+:root .style-card .tag {
+  display: none; /* « Style actif » : l'icône verte et le bouton « Utilisé » le disent déjà */
+}
+:root .game-top .players {
+  overflow: visible;
+  line-height: 1.6;
+  padding: 2px 0;
+}
+
+/* Phrases d'attente : texte courant en police de lecture, centré avec la roue */
+:root .waiting,
+:root .join-busy,
+:root .hist-end {
+  font-family: var(--sans);
+  font-weight: 600;
+}
+:root .online-lobby .waiting {
+  justify-content: center;
+  gap: 10px;
+}
+/* Thèmes clairs : l'or ne se lit pas sur le papier blanc, les chiffres passent à la couleur d'accent */
+:root[data-theme='papier'] .stats dd,
+:root[data-theme='contraste'] .stats dd,
+:root[data-theme='papier'] .ranking .rank,
+:root[data-theme='contraste'] .ranking .rank {
+  color: var(--accent);
+}
+
+/* ---------- Praticité : zones tactiles et barres du bas ---------- */
+:root .hist-owner {
+  min-height: 44px;
+  padding: 6px 14px;
+}
+.hist-slider {
+  min-height: 44px;
+}
+:root .spell-all > summary {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  font-family: var(--display);
+  font-size: 1.1rem;
+}
+/* éditeur d'avatar : trois boutons côte à côte sans dépasser, même à 360 px */
+:root .ed-actions {
+  background: linear-gradient(180deg, var(--paper), var(--paper-2));
+  border-top: 3px solid var(--outline);
+  box-shadow: inset 0 2px 0 var(--gloss);
+}
+:root .ed-actions .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 6px;
+  padding-right: 6px;
+  font-size: 0.95rem;
+}
+/* Tirer : le panneau de visée reste collé en bas de la zone, même quand la grille est haute (petits téléphones) */
+.tab-content > .aim-panel {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  padding: 12px 0 6px;
+  margin-bottom: -6px;
+  background: linear-gradient(180deg, transparent 0, var(--table) 14px);
+}
+:root .segmented .seg {
+  min-width: 44px;
+}
+/* Miroir truqué : l'étiquette « vraie sortie » reste lisible, sur une ou deux lignes */
+:root .card-result .tag-spell,
+:root .card .tag-spell {
+  white-space: normal;
+  line-height: 1.25;
+  padding: 3px 10px;
 }

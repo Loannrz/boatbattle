@@ -14,6 +14,7 @@ import { ICONS } from '../icons';
 import { describeSpell } from '../spellText';
 import { spellOverlays } from '../spellVisual';
 import { store } from '../storage';
+import { headIcon } from '../headIcon';
 import { playerChip, shieldAsPlacements, sunkAsPlacements, turnSummary } from './game';
 
 const IC = {
@@ -113,7 +114,7 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
     timer = null;
   };
   const header = (title: string, back: () => void, right?: HTMLElement) =>
-    h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', 'aria-label': 'Retour', onclick: back }, icon(ICONS.chevronLeft)), h('h1', { class: 'grow' }, title), right ?? h('span', { class: 'icon-btn placeholder' }));
+    h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', 'aria-label': 'Retour', onclick: back }, icon(ICONS.chevronLeft)), h('h1', { class: 'grow' }, headIcon(title), title), right ?? h('span', { class: 'icon-btn placeholder' }));
 
   function show(): void {
     const oldScroll = root.querySelector('.scroll')?.scrollTop ?? 0;

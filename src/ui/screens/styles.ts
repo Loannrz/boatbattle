@@ -26,8 +26,9 @@ import {
 import { SEAT_CHOICES } from '../../game/lobby';
 import { TURN_LIMITS, turnLimitLabel } from '../../game/turnClock';
 import { confirmBox, h, icon, modal, toast } from '../dom';
-import { ICONS } from '../icons';
+import { ICONS, icon3d } from '../icons';
 import { store } from '../storage';
+import { headIcon } from '../headIcon';
 import { playersText } from './modes';
 import { renderSettings, setSummary } from './settings';
 import { allSets, isBuiltinSet, setErrors } from '../library';
@@ -64,7 +65,7 @@ export function renderStyles(onBack: () => void, start: 'list' | 'new' = 'list')
   };
 
   const header = (title: string, back: () => void) =>
-    h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', 'aria-label': 'Retour', onclick: back }, icon(ICONS.chevronLeft)), h('h1', null, title));
+    h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', 'aria-label': 'Retour', onclick: back }, icon(ICONS.chevronLeft)), h('h1', null, headIcon(title), title));
 
   const FOCUSABLE = 'input, select, textarea, button';
 
@@ -124,6 +125,7 @@ export function renderStyles(onBack: () => void, start: 'list' | 'new' = 'list')
         h(
           'div',
           { class: 'style-head' },
+          icon3d(active ? 'check' : 'shapes'),
           h('span', { class: 'set-name' }, h('strong', null, st.name), h('small', null, styleSummary(st, env))),
           h(
             'div',

@@ -750,6 +750,8 @@ export function createBoard(opts: BoardOptions): BoardView {
     const pts = path.points.map((p) => `${G + p.x * U},${G + p.y * U}`).join(' ');
     // tracé animé une seule fois par trajet (l'écran est reconstruit à chaque changement d'état)
     const drawIt = fx('laser-draw') && firstDraw(`${total}|${path.dim ? 'd' : 'l'}|${pts}`);
+    // halo : un second trait plus large et transparent sous le fil (sans filtre), pour que le trajet se lise sur tous les fonds
+    svg.append(s('polyline', { points: pts, class: `laser-halo${path.dim ? ' dim' : ''}${drawIt ? ' laser-draw' : ''}`, pathLength: drawIt ? 100 : undefined }));
     svg.append(s('polyline', { points: pts, class: `laser${path.dim ? ' dim' : ''}${drawIt ? ' laser-draw' : ''}`, pathLength: drawIt ? 100 : undefined }));
     const [a] = path.points;
     svg.append(s('circle', { cx: G + a.x * U, cy: G + a.y * U, r: 1, class: `laser-dot${path.dim ? ' dim' : ''}` }));

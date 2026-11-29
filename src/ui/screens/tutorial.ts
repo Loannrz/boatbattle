@@ -45,6 +45,7 @@ import { pieceColorCss } from '../themes';
 import { createPieceEditor, pieceName } from '../pieceEditor';
 import { demoOverlays } from '../spellVisual';
 import { store } from '../storage';
+import { headIcon } from '../headIcon';
 
 type Tool = Mark | 'erase' | 'shapes';
 interface Note {
@@ -680,7 +681,7 @@ export function renderTutorial(onExit: () => void): HTMLElement {
         'header',
         { class: 'topbar' },
         h('button', { class: 'icon-btn', 'aria-label': 'Retour à l’accueil', onclick: onExit }, icon(ICONS.chevronLeft)),
-        h('h1', null, 'Tutoriel'),
+        h('h1', null, headIcon('Tutoriel'), 'Tutoriel'),
         h('button', { class: 'btn btn-ghost btn-sm tuto-skip', onclick: () => void skip() }, 'Passer le tutoriel'),
       ),
       progressBar(),

@@ -27,6 +27,7 @@ import { activeSet, activeSetId, allSets, gameModeSetting, isBuiltinSet, saveGam
 import { activeStyle, captureActiveStyle, loadStyles, useStyle } from '../../game/gameStyles';
 import { LOCAL_TRIAL_TEXT, publicSetting, savePublic, saveSeats, seatsSetting } from '../onlineCtl';
 import { saveTurnLimit, store, turnLimit } from '../storage';
+import { headIcon } from '../headIcon';
 import type { App, GameCtx } from '../app';
 import { offlineBanner, topBar } from './game';
 import { gridSizeLabel, setSummary } from './settings';
@@ -46,7 +47,7 @@ function trialBanner(app: App): HTMLElement | null {
 }
 
 function header(title: string, back: () => void): HTMLElement {
-  return h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', 'aria-label': 'Retour', onclick: back }, icon(ICONS.chevronLeft)), h('h1', null, title));
+  return h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', 'aria-label': 'Retour', onclick: back }, icon(ICONS.chevronLeft)), h('h1', null, headIcon(title), title));
 }
 
 let avatarSeq = 0;

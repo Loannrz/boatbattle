@@ -11,6 +11,7 @@ import { cosmeticName } from '../../game/cosmetics';
 import { badgeSvg, RARITY_COLORS } from '../badgeSvg';
 import { h, icon } from '../dom';
 import { ICONS } from '../icons';
+import { headIcon } from '../headIcon';
 import { dateShort, fmt, progressBar } from '../profileUi';
 
 type Filter = 'all' | 'done' | 'todo';
@@ -133,7 +134,7 @@ export function renderAchievements(opts: { states: AchievementState[]; onBack():
   const el = h(
     'div',
     { class: 'screen achievements' },
-    h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', 'aria-label': opts.backLabel ?? 'Retour', onclick: opts.onBack }, icon(ICONS.chevronLeft)), h('h1', { class: 'grow' }, 'Succès'), h('span', { class: 'icon-btn placeholder', 'aria-hidden': 'true' })),
+    h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', 'aria-label': opts.backLabel ?? 'Retour', onclick: opts.onBack }, icon(ICONS.chevronLeft)), h('h1', { class: 'grow' }, headIcon('Succès'), 'Succès'), h('span', { class: 'icon-btn placeholder', 'aria-hidden': 'true' })),
     h(
       'main',
       { class: 'scroll' },

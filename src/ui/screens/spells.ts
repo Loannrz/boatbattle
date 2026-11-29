@@ -233,7 +233,7 @@ async function askParams(def: SpellDef, session: PlayerSession, target: PlayerIn
     }
     case 'edge': {
       // Ricochets : un bord sondé, sans tirer
-      const e = await pickEdge(`${def.name} : bord sondé`, size);
+      const e = await pickEdge(def.name, size);
       return e ? { edge: e } : null;
     }
     case 'run': {
