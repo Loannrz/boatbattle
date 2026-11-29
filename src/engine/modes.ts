@@ -182,7 +182,7 @@ export const MODES: readonly GameModeDef[] = [
     rules: [
       `Chrono imposé : ${blitzClock} secondes par tour, quel que soit le réglage de l’hôte. Temps écoulé : le tour passe.`,
       `Les sorts sont activés d’office. Chacun commence avec ${blitzSpells} sorts tirés au hasard parmi ceux que l’hôte a activés, puis en gagne selon les Réglages.`,
-      `Chaque déclaration juste compte une pièce coulée pour son auteur. À la ${blitzTarget}e, il gagne tout de suite.`,
+      `Chaque déclaration juste compte une pièce coulée pour son auteur. À la ${blitzTarget}e, il gagne aussitôt.`,
       'Les éliminations restent possibles : le dernier à flot gagne aussi.',
       'Un bouclier brisé (pièce blindée) ne compte pas. Une pièce ressuscitée ne retire pas le point.',
     ],
@@ -198,12 +198,12 @@ export const MODES: readonly GameModeDef[] = [
     summary: `${pointsTurns} tours chacun. Une pièce coulée rapporte autant de points que de cases.`,
     goal: `Marquer le plus de points en ${pointsTurns} tours. Une pièce coulée rapporte à son auteur un point par case.`,
     rules: [
-      'Une pièce coulée rapporte à celui qui l’a déclarée un point par case de sa forme. Une demi-case miroir compte pour une case.',
-      'Toutes les pièces comptent pareil : une pièce fantôme vaut ses cases ; une pièce blindée ne rapporte rien quand son bouclier se brise, et ses cases quand elle coule.',
-      `Chacun joue exactement ${pointsTurns} tours. Un tir, une déclaration, un sort qui prend le tour et un temps écoulé comptent pour un tour. Gel, Tir de face, Assurance et Écho ne comptent pas, comme une déclaration fausse couverte par une Assurance.`,
+      'Une pièce coulée rapporte un point par case de sa forme à celui qui l’a déclarée. Une demi-case miroir compte pour une case.',
+      'Toutes les pièces comptent pareil : une pièce fantôme vaut ses cases ; une pièce blindée ne rapporte rien quand son bouclier se brise, puis ses cases quand elle coule.',
+      `Chacun joue exactement ${pointsTurns} tours. Un tir, une déclaration, un sort qui prend le tour et un temps écoulé comptent pour un tour. Gel, Tir de face, Assurance et Écho ne comptent pas, ni une fausse déclaration couverte par une Assurance.`,
       'Un Gel ou un Saut retarde ton tour sans le supprimer : la partie dure jusqu’à ce que chacun ait joué tous ses tours.',
       'La partie s’arrête plus tôt s’il ne reste qu’un joueur à flot. Être le dernier à flot ne fait pas gagner : seuls les points comptent.',
-      'Le plus de points gagne. À égalité, celui qui a perdu le moins de points, puis la plus petite place.',
+      'Le plus de points gagne. À égalité, celui qui a perdu le moins de points l’emporte, puis la plus petite place.',
       'Une pièce ressuscitée ne retire pas les points de celui qui l’avait coulée. Coulée de nouveau, elle rapporte de nouveau.',
     ],
     sees: ['Comme en Standard.', 'Les points et les tours restants de chacun sont affichés en haut de l’écran.'],
@@ -249,8 +249,8 @@ export const MODES: readonly GameModeDef[] = [
     maxPlayers: 4,
     contexts: { online: true, local: false, bot: false },
     unavailable: {
-      local: 'Il faut quatre joueurs, et un seul téléphone se joue à deux. Le jeu repasse en Standard.',
-      bot: 'Il faut quatre joueurs, et la partie contre le robot se joue à deux. Le jeu repasse en Standard.',
+      local: 'Il faut quatre joueurs, et un seul téléphone se joue à deux. La partie se joue en Standard.',
+      bot: 'Il faut quatre joueurs, et la partie contre le robot se joue à deux. La partie se joue en Standard.',
     },
   },
 ];

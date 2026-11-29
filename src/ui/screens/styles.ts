@@ -333,11 +333,11 @@ export function renderStyles(onBack: () => void, start: 'list' | 'new' = 'list')
               h(
                 'label',
                 { class: 'field' },
-                h('span', null, 'Un sort tous les'),
+                h('span', null, 'Gain d’un sort'),
                 h(
                   'select',
                   { class: 'input select', 'aria-label': 'Fréquence des sorts', onchange: (e: Event) => setSpells({ everyTurns: Number((e.target as HTMLSelectElement).value) }) },
-                  ...[0, 1, 2, 3, 4, 5, 6, 8, 10].map((n) => h('option', { value: String(n), selected: n === cfg.everyTurns }, n === 0 ? 'jamais (pas de gain par tour)' : n === 1 ? 'tour' : `${n} tours`)),
+                  ...[0, 1, 2, 3, 4, 5, 6, 8, 10].map((n) => h('option', { value: String(n), selected: n === cfg.everyTurns }, n === 0 ? 'Jamais (pas de gain par tour)' : n === 1 ? 'Chaque tour' : `Tous les ${n} tours`)),
                 ),
               ),
               check('Un sort à chaque pièce adverse coulée', cfg.onSink, (v) => setSpells({ onSink: v })),

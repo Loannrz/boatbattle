@@ -93,10 +93,10 @@ export const SPELLS: readonly SpellDef[] = [
   { id: 'reflect', name: 'Renvoi', desc: 'Le prochain tir reçu ne traverse pas ta grille : il repart des mêmes bords sur la grille du tireur. Toi seul vois le résultat, le tireur perd son tour. Marche contre tous les tirs : simple, de face, Double tir, Salve, Rafale, Laser perçant, Télémètre.', target: 'self', param: 'none', visibility: 'secret' },
   // ---- six sorts ajoutés ensemble (tous à partir de 2 joueurs) ----
   { id: 'mirrors', name: 'Miroirs', desc: 'Compte les demi-cases miroirs d’une ligne ou d’une colonne de la grille visée (les cases pleines ne comptent pas).', target: 'opp', param: 'line', visibility: 'private' },
-  { id: 'bounce', name: 'Ricochets', desc: 'Choisis un bord : tu apprends combien de fois le laser qui en partirait rebondirait ou serait dévié dans la grille visée, sans sa sortie ni ses couleurs. Ce n’est pas un tir.', target: 'opp', param: 'edge', visibility: 'private' },
+  { id: 'bounce', name: 'Ricochets', desc: 'Choisis un bord : tu apprends combien de fois le laser parti de là rebondirait ou serait dévié dans la grille visée. Tu ne vois ni sa sortie ni ses couleurs. Ce n’est pas un tir.', target: 'opp', param: 'edge', visibility: 'private' },
   { id: 'pierce', name: 'Laser perçant', desc: 'Tire un laser qui ignore les miroirs : il traverse tout en ligne droite, ressort en face et annonce dans l’ordre les couleurs des pièces traversées. Comme tout tir, tout le monde voit le résultat.', target: 'opp', param: 'edge1', visibility: 'public' },
   { id: 'range', name: 'Télémètre', desc: 'Un tir ordinaire qui annonce en plus la longueur du trajet du laser, en cases traversées. Comme tout tir, tout le monde voit le résultat.', target: 'opp', param: 'edge1', visibility: 'public' },
-  { id: 'warp', name: 'Miroir truqué', desc: 'Le prochain tir reçu qui touche une couleur annoncera une fausse sortie (les couleurs restent vraies).', target: 'self', param: 'none', visibility: 'secret' },
+  { id: 'warp', name: 'Miroir truqué', desc: 'Le prochain tir reçu qui touche une couleur annonce une fausse sortie. Les couleurs restent vraies.', target: 'self', param: 'none', visibility: 'secret' },
   { id: 'echo', name: 'Écho', desc: 'Ne prend pas ton tour : le dernier sort que tu as lancé dans la partie (autre qu’Écho) revient dans ta réserve. Les autres voient l’Écho, pas le sort récupéré.', target: 'own', param: 'none', visibility: 'public' },
 ];
 

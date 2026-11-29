@@ -135,7 +135,7 @@ describe('effets : ensemble', () => {
     expect(() => applyFx()).not.toThrow();
   });
 
-  it('resetFx efface tous les choix et réapplique les défauts (« Tout réactiver par défaut »)', () => {
+  it('resetFx efface tous les choix et réapplique les défauts (« Revenir aux valeurs par défaut »)', () => {
     const data = stubStorage();
     stubMotion(false);
     const root = fakeEl();

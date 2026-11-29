@@ -95,6 +95,6 @@ export function fxSection(onChange?: () => void): HTMLElement {
     h('h2', { class: 'section-title' }, 'Effets et animations'),
     h('p', { class: 'muted small' }, 'Allume ou éteins chaque effet. Ces choix restent sur ce téléphone : les autres joueurs ne sont pas touchés. Éteins le flou et les animations si le jeu rame. Si ton téléphone demande de réduire les animations, les plus marquées sont éteintes au départ.'),
     ...FX_CATEGORIES.flatMap((cat) => [h('h3', { class: 'fx-group' }, cat), ...FX_FEATURES.filter((f) => f.category === cat).map(row)]),
-    h('button', { class: 'btn btn-ghost fx-reset', type: 'button', onclick: reset }, 'Tout réactiver par défaut'),
+    h('button', { class: 'btn btn-ghost fx-reset', type: 'button', onclick: reset }, 'Revenir aux valeurs par défaut'),
   );
 }
