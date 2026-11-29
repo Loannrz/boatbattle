@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#F3EEE3" />
-    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#1A3FA8" />
+    <meta name="color-scheme" content="dark" />
     <meta name="description" content="Bataille navale aux lasers et miroirs, à deux, de téléphone à téléphone." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -20,10 +20,10 @@
          Les couleurs ci-dessous doivent rester identiques à THEMES dans src/ui/themes.ts (un test le vérifie). */
       (function () {
         try {
-          var colors = { papier: '#F3EEE3', nuit: '#161B26', neon: '#090B16', ardoise: '#232B29', ocean: '#0A2238', contraste: '#FFFFFF' };
-          var dark = { nuit: 1, neon: 1, ardoise: 1, ocean: 1 };
+          var colors = { arene: '#1A3FA8', papier: '#F3EEE3', nuit: '#161B26', neon: '#090B16', ardoise: '#232B29', ocean: '#0A2238', contraste: '#FFFFFF' };
+          var dark = { arene: 1, nuit: 1, neon: 1, ardoise: 1, ocean: 1 };
           var c = localStorage.getItem('bb.theme');
-          var id = 'papier';
+          var id = 'arene';
           if (c === 'auto') id = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'nuit' : 'papier';
           else if (c && Object.prototype.hasOwnProperty.call(colors, c)) id = c;
           document.documentElement.setAttribute('data-theme', id);

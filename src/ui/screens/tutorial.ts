@@ -40,7 +40,7 @@ import type { App } from '../app';
 import { createBoard, edgeAt, type BoardPiece, type EdgeShade, type Overlay } from '../boardView';
 import { applyDrag, attachMarkDrag } from '../markDrag';
 import { confirmBox, h, icon, toast } from '../dom';
-import { ICONS } from '../icons';
+import { ICONS, icon3d } from '../icons';
 import { pieceColorCss } from '../themes';
 import { createPieceEditor, pieceName } from '../pieceEditor';
 import { demoOverlays } from '../spellVisual';
@@ -734,7 +734,7 @@ export function tutorialEntry(app: App): HTMLElement[] {
     h(
       'button',
       { class: 'menu-btn btn-secondary', onclick: () => app.openTutorial() },
-      icon(done ? ICONS.check : ICONS.laser),
+      icon3d(done ? 'check' : 'book'),
       h('span', { class: 'menu-text' }, h('strong', null, label.title), h('small', null, label.sub)),
     ),
   ];

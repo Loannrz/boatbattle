@@ -133,6 +133,14 @@ export function installPatternDefs(): void {
     pat('checker', 4, s('rect', { x: 0, y: 0, width: 2, height: 2, fill: ink }), s('rect', { x: 2, y: 2, width: 2, height: 2, fill: ink })),
     pat('cross', 3, s('path', { d: 'M0 0l3 3M3 0l-3 3', stroke: ink, 'stroke-width': sw * 0.8 })),
     pat('rings', 4, s('circle', { cx: 2, cy: 2, r: 1.1, fill: 'none', stroke: ink, 'stroke-width': sw * 0.8 })),
+    // galbe d'une pièce : reflet en haut à gauche, ombre en bas à droite (variables de thème : --gloss, --bevel-lo)
+    s(
+      'linearGradient',
+      { id: 'piece-sheen', x1: 0, y1: 0, x2: 0.7, y2: 1 },
+      s('stop', { offset: 0, style: 'stop-color:var(--gloss)' }),
+      s('stop', { offset: 0.5, 'stop-color': '#fff', 'stop-opacity': 0 }),
+      s('stop', { offset: 1, style: 'stop-color:var(--bevel-lo)' }),
+    ),
     // ombre portée très douce d'une pièce de papier posée sur la feuille
     s(
       'filter',
@@ -231,8 +239,10 @@ export function drawParts(parts: readonly Part[], colorId: string, style: PieceS
   const mix = (keep: string) => `stroke:color-mix(in srgb,${tone} var(${keep}),var(--edge-tone,#000))`;
   body.append(s('path', { d, fill: color.hex, style: themed ? `fill:${tone}` : undefined, class: 'piece-fill', 'fill-rule': 'nonzero' }));
   body.append(s('path', { d, fill: `url(#pat-${color.pattern})`, class: 'piece-pattern' }));
+  body.append(s('path', { d, fill: 'url(#piece-sheen)', class: 'piece-sheen' })); // galbe (coupé par l'option « Relief des pièces »)
   g.append(body);
   g.append(s('path', { d, class: 'piece-edge', stroke: darken(color.hex, 0.35), style: themed ? mix('--edge-keep') : undefined }));
+  g.append(s('path', { d, class: 'piece-sheen-edge' })); // fin liseré de lumière sur le bord (relief)
   if (diagonals.length) {
     const dd = diagonals.map(([a, b]) => `M${ox + a[0] * U} ${oy + a[1] * U}L${ox + b[0] * U} ${oy + b[1] * U}`).join('');
     g.append(s('path', { d: dd, class: 'piece-mirror', stroke: darken(color.hex, 0.5), style: themed ? mix('--mirror-keep') : undefined }));
@@ -580,6 +590,22 @@ function drawOverlays(list: readonly Overlay[], G: number, N: number): SVGElemen
   return g;
 }
 
+/** Biseau des cases : un trait clair en haut et à gauche, un trait sombre en bas et à droite (deux tracés pour toute la grille). */
+function bevelCells(N: number, G: number): SVGGElement {
+  let hi = '';
+  let lo = '';
+  const o = 0.6;
+  for (let r = 0; r < N; r++) {
+    for (let c = 0; c < N; c++) {
+      const x = G + c * U;
+      const y = G + r * U;
+      hi += `M${x + o} ${y + U - o}V${y + o}H${x + U - o}`;
+      lo += `M${x + o} ${y + U - o}H${x + U - o}V${y + o}`;
+    }
+  }
+  return s('g', { class: 'cell-bevel', 'aria-hidden': 'true', 'pointer-events': 'none' }, s('path', { d: hi, class: 'cell-bevel-hi' }), s('path', { d: lo, class: 'cell-bevel-lo' }));
+}
+
 export function createBoard(opts: BoardOptions): BoardView {
   const N = opts.size ?? opts.catalog?.size ?? DEFAULT_GRID_SIZE;
   const k = gutterScale(N); // marge un peu plus grande sur les grandes grilles
@@ -603,6 +629,7 @@ export function createBoard(opts: BoardOptions): BoardView {
     d += pencilLine(G + i * U, G, G + i * U, G + N * U, j);
     d += pencilLine(G, G + i * U, G + N * U, G + i * U, j);
   }
+  svg.append(bevelCells(N, G));
   svg.append(s('path', { d, class: 'gridlines' }));
   svg.append(
     s('path', {

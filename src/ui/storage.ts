@@ -86,7 +86,7 @@ export function saveEmotesEnabled(on: boolean): void {
 
 // ---------- thème visuel ----------
 
-/** Thème choisi (ou « auto »). Valeur absente ou inconnue : Papier. Enregistré sur ce téléphone. */
+/** Thème choisi (ou « auto »). Valeur absente ou inconnue : Arène. Enregistré sur ce téléphone. */
 export function themeChoice(): ThemeChoice {
   return sanitizeThemeChoice(store.getItem(THEME_STORAGE_KEY));
 }

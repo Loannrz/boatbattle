@@ -687,10 +687,6 @@
 }
 
 /* ---------- Thèmes : accents propres à chaque ambiance ---------- */
-:root[data-theme='neon'] .btn-primary,
-:root[data-theme='neon'] .menu-btn.btn-primary {
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 4px 22px -6px var(--accent);
-}
 :root[data-theme='neon'] .brand {
   text-shadow: 0 0 18px var(--accent-soft);
 }
@@ -706,14 +702,6 @@
 :root[data-theme='ocean'] .hero-waves.w2 {
   opacity: 0.45;
 }
-:root[data-theme='ardoise'] .menu-btn,
-:root[data-theme='ardoise'] .card,
-:root[data-theme='ardoise'] .set-card {
-  border-style: solid;
-}
-:root[data-theme='papier'] .menu-btn:not(.btn-primary) {
-  border-color: var(--line-strong);
-}
 :root[data-theme='contraste'] .logo {
   filter: none;
 }
@@ -727,13 +715,6 @@
 :root[data-theme='contraste'] .set-card,
 :root[data-theme='contraste'] .hist-card {
   border-width: 2px;
-}
-:root[data-theme='contraste'] .menu-btn > .icon {
-  background: transparent;
-  border: 2px solid currentColor;
-}
-:root[data-theme='contraste'] .menu-btn.btn-primary > .icon {
-  background: transparent;
 }
 :root[data-theme='contraste'] .check-row input[type='checkbox'] {
   border-width: 3px;

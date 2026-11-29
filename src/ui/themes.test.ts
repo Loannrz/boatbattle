@@ -34,10 +34,10 @@ function contrast(a: string, b: string): number {
 const isHex = (v: string | undefined): v is string => !!v && /^#[0-9a-f]{6}$/i.test(v);
 
 describe('thèmes : variables', () => {
-  it('liste six thèmes, Papier par défaut', () => {
-    expect(THEME_IDS).toHaveLength(6);
+  it('liste sept thèmes, Arène par défaut', () => {
+    expect(THEME_IDS).toHaveLength(7);
     expect(THEMES.map((t) => t.id)).toEqual([...THEME_IDS]);
-    expect(DEFAULT_THEME).toBe('papier');
+    expect(DEFAULT_THEME).toBe('arene');
   });
 
   for (const id of THEME_IDS) {
@@ -71,7 +71,7 @@ describe('thèmes : accessibilité', () => {
     ['accent', 'paper'], ['accent', 'paper-2'], ['on-accent', 'accent'],
     ['ok', 'paper'], ['warn', 'paper'], ['danger', 'paper'], ['danger', 'table'], ['on-danger', 'danger'],
     ['spell-ink', 'paper'], ['on-spell', 'spell'], ['on-spell-ink', 'spell-ink'], ['on-tag', 'tag-multi'], ['on-tag', 'tag-mode'],
-    ['toast-ink', 'toast-bg'], ['on-graphite', 'graphite'], ['on-graphite', 'thread'], ['ink', 'banner-warn'], ['ink', 'danger-faint'],
+    ['toast-ink', 'toast-bg'], ['on-bar', 'bar-a'], ['on-bar', 'bar-b'], ['on-gold', 'gold'], ['on-gold', 'gold-hi'], ['on-gold', 'gold-lo'], ['on-ribbon', 'ribbon'], ['on-ribbon', 'ribbon-lo'], ['ink', 'board'], ['ink', 'board-2'], ['on-graphite', 'graphite'], ['on-graphite', 'thread'], ['ink', 'banner-warn'], ['ink', 'danger-faint'],
   ];
   for (const id of THEME_IDS) {
     it(`${id} : texte d'au moins 4,5:1 sur ses fonds`, () => {
@@ -107,12 +107,12 @@ describe('thème enregistré', () => {
     return data;
   };
 
-  it('valeur inconnue, vide ou absente : Papier', () => {
-    for (const bad of ['violet', '', 'AUTO', 'constructor', undefined, null, 3, {}]) expect(sanitizeThemeChoice(bad)).toBe('papier');
+  it('valeur inconnue, vide ou absente : Arène', () => {
+    for (const bad of ['violet', '', 'AUTO', 'constructor', undefined, null, 3, {}]) expect(sanitizeThemeChoice(bad)).toBe('arene');
     fakeStorage('violet');
-    expect(themeChoice()).toBe('papier');
+    expect(themeChoice()).toBe('arene');
     fakeStorage();
-    expect(themeChoice()).toBe('papier');
+    expect(themeChoice()).toBe('arene');
   });
 
   it('relit un thème valide ou « auto »', () => {
@@ -129,9 +129,9 @@ describe('thème enregistré', () => {
     expect(themeChoice()).toBe('neon');
   });
 
-  it('stockage indisponible : Papier', () => {
+  it('stockage indisponible : Arène', () => {
     vi.stubGlobal('localStorage', { getItem: () => { throw new Error('bloqué'); } });
-    expect(themeChoice()).toBe('papier');
+    expect(themeChoice()).toBe('arene');
   });
 
   it('« automatique » suit le mode du système : Papier en clair, Nuit en sombre', () => {
@@ -146,6 +146,6 @@ describe('index.html (script anti-flash)', () => {
     expect(indexHtml).toContain(`'${THEME_STORAGE_KEY}'`);
     const script = /var colors = \{([^}]*)\}/.exec(indexHtml)?.[1] ?? '';
     for (const t of THEMES) expect(script).toContain(`${t.id}: '${t.themeColor}'`);
-    expect(indexHtml).toMatch(/dark = \{ nuit: 1, neon: 1, ardoise: 1, ocean: 1 \}/);
+    expect(indexHtml).toMatch(/dark = \{ arene: 1, nuit: 1, neon: 1, ardoise: 1, ocean: 1 \}/);
   });
 });

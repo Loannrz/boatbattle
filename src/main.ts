@@ -1,5 +1,6 @@
 import '@fontsource/newsreader/latin-400.css';
 import '@fontsource/newsreader/latin-600.css';
+import '@fontsource/lilita-one/latin-400.css';
 import './ui/themes.css';
 import './styles.css';
 import './ui/fx.css';
@@ -7,9 +8,11 @@ import { App } from './ui/app';
 import { startFx } from './ui/fx';
 import { armAudioUnlock } from './ui/sound';
 import { installPatternDefs } from './ui/boardView';
+import { installIconDefs } from './ui/icons';
 import { h } from './ui/dom';
 import { themeChoice } from './ui/storage';
 import { applyTheme } from './ui/themes';
+import './ui/arena.css';
 
 // Thème enregistré : appliqué avant le premier affichage (le script de index.html l'a déjà posé, ici on le confirme).
 applyTheme(themeChoice());
@@ -19,6 +22,7 @@ startFx();
 armAudioUnlock();
 
 installPatternDefs();
+installIconDefs();
 
 // Empêche le zoom par pincement sur iOS (le double-tap est bloqué par touch-action en CSS).
 document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });

@@ -1,5 +1,5 @@
 import { h, icon, modal } from '../dom';
-import { ICONS } from '../icons';
+import { ICONS, icon3d, logo3dSvg, type Icon3dName } from '../icons';
 import { activeSet } from '../library';
 import { loadHistory } from '../../game/history';
 import { store } from '../storage';
@@ -44,8 +44,10 @@ export function renderHome(app: App): HTMLElement {
     oninput: (e: Event) => app.setMyName((e.target as HTMLInputElement).value),
   });
 
-  const big = (label: string, sub: string, ic: string, onclick: () => void, kind = 'secondary') =>
-    h('button', { class: `menu-btn btn-${kind}`, onclick }, icon(ic), h('span', { class: 'menu-text' }, h('strong', null, label), h('small', null, sub)));
+  /** Grand bouton de menu, avec une icône 3D ; `tile` : carte carrée en grille de deux. */
+  const big = (label: string, sub: string, ic: Icon3dName, onclick: () => void, kind = 'secondary', tile = false) =>
+    h('button', { class: `menu-btn btn-${kind}${tile ? ' tile' : ''}`, onclick }, icon3d(ic), h('span', { class: 'menu-text' }, h('strong', null, label), h('small', null, sub)));
+  const tiles = (...items: (HTMLElement | null)[]) => h('div', { class: 'home-tiles' }, ...items);
 
   return h(
     'main',
@@ -55,24 +57,26 @@ export function renderHome(app: App): HTMLElement {
       { class: 'hero' },
       heroScene(),
       h('div', { class: 'logo', 'aria-hidden': 'true', html: logoSvg() }),
-      h('h1', { class: 'brand' }, 'Boatbattle'),
-      h('p', { class: 'tagline' }, 'Bataille navale aux lasers et miroirs'),
+      h('div', { class: 'hero-text' }, h('h1', { class: 'brand' }, 'Boatbattle'), h('p', { class: 'tagline' }, 'Bataille navale aux lasers et miroirs')),
     ),
-    h('label', { class: 'field' }, h('span', null, 'Ton prénom'), nameInput),
+    h('label', { class: 'field name-field' }, h('span', null, 'Ton prénom'), nameInput),
+    resume ? big('Reprendre ma partie', resume, 'play', () => app.resume(), 'primary') : null,
+    ...onlineHomeBlock(app, !resume),
     tutorialBanner(app),
     ...profileHomeBlock(app),
-    resume ? big('Reprendre ma partie', resume, ICONS.play, () => app.resume(), 'primary') : null,
-    ...onlineHomeBlock(app, !resume),
-    h('h2', { class: 'section-title' }, 'Un seul téléphone'),
-    big('Se passer le téléphone', 'Deux joueurs, chacun son tour', ICONS.users, () => app.startLocal()),
-    big('S’entraîner contre un robot', 'Le robot tire au hasard', ICONS.robot, () => app.startBot()),
-    h('h2', { class: 'section-title' }, 'Défi du jour'),
-    big('Puzzle du jour', 'Une grille cachée par jour, la même pour tout le monde', ICONS.laser, () => app.openPuzzle()),
-    h('h2', { class: 'section-title' }, 'Historique'),
-    big('Mes parties', historyCount === 0 ? 'Aucune partie terminée pour l’instant' : `${historyCount} partie${historyCount > 1 ? 's' : ''} terminée${historyCount > 1 ? 's' : ''} · à revoir coup par coup`, ICONS.eye, () => app.openHistory()),
+    h('h2', { class: 'section-title' }, 'Sur ce téléphone'),
+    tiles(
+      big('Se passer le téléphone', 'Deux joueurs, chacun son tour', 'phone', () => app.startLocal(), 'secondary', true),
+      big('S’entraîner contre un robot', 'Le robot tire au hasard', 'robot', () => app.startBot(), 'secondary', true),
+    ),
+    h('h2', { class: 'section-title' }, 'Défis et souvenirs'),
+    tiles(
+      big('Puzzle du jour', 'La même grille cachée pour tout le monde', 'target', () => app.openPuzzle(), 'secondary', true),
+      big('Mes parties', historyCount === 0 ? 'Aucune partie terminée pour l’instant' : `${historyCount} partie${historyCount > 1 ? 's' : ''} terminée${historyCount > 1 ? 's' : ''}, à revoir coup par coup`, 'scroll', () => app.openHistory(), 'secondary', true),
+    ),
     ...tutorialEntry(app),
     h('h2', { class: 'section-title' }, 'Pièces'),
-    big('Réglages des pièces', `Jeu actuel : ${set.name} · créer des jeux et des formes`, ICONS.shapes, () => app.openSettings()),
+    big('Réglages des pièces', `Jeu actuel : ${set.name} · créer des jeux et des formes`, 'shapes', () => app.openSettings()),
     h('h2', { class: 'section-title' }, 'Outils'),
     h('button', { class: 'btn btn-ghost', onclick: () => app.startSandbox() }, icon(ICONS.wand), 'Mode test · essayer les règles et les sorts'),
     h('button', { class: 'btn btn-ghost', onclick: () => modal('Règles du jeu', rulesContent(), [{ label: 'Compris', value: 'ok', kind: 'primary' }]) }, icon(ICONS.book), 'Règles du jeu'),
@@ -92,7 +96,7 @@ function heroScene(): HTMLElement {
   );
 }
 
-/** Logo : une feuille quadrillée, un triangle de papier et le fil rouge qui rebondit. */
+/** Logo : un écu doré en relief, un navire, un miroir et le fil du laser. */
 export function logoSvg(): string {
-  return `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect x="5" y="6" width="54" height="54" rx="3" fill="#2f2a22" opacity=".12"/><rect x="4" y="4" width="54" height="54" rx="3" fill="#fbf8f1" stroke="#cfc6b6"/><path d="M13 4v54M22 4v54M31 4v54M40 4v54M49 4v54M4 13h54M4 22h54M4 31h54M4 40h54M4 49h54" stroke="#8f887c" stroke-width=".5" opacity=".6"/><path d="M31 13H49V31Z" fill="#9A6DAF" stroke="#5f3f70" stroke-width=".8"/><rect x="31" y="40" width="18" height="9" fill="#3F6FAE" stroke="#27466f" stroke-width=".8"/><path d="M4 35.5H40V22H4" fill="none" stroke="#B3261E" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
+  return logo3dSvg();
 }

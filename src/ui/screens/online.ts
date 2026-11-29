@@ -22,7 +22,7 @@ import { noReasonText } from '../../net/signal';
 import { avatarSvg } from '../avatarSvg';
 import { framedAvatarSvg } from '../cosmeticsSvg';
 import { buzz, confirmBox, h, icon, modal, toast } from '../dom';
-import { ICONS } from '../icons';
+import { ICONS, icon3d, type Icon3dName } from '../icons';
 import { activeSet, activeSetId, allSets, gameModeSetting, isBuiltinSet, saveGameMode, saveSpellConfig, setActiveSet, setErrors, spellConfig } from '../library';
 import { LOCAL_TRIAL_TEXT, publicSetting, savePublic, saveSeats, seatsSetting } from '../onlineCtl';
 import { saveTurnLimit, turnLimit } from '../storage';
@@ -141,16 +141,16 @@ function liveCount(app: App): HTMLElement {
 
 /** Bloc « Jouer en ligne » de l'accueil. */
 export function onlineHomeBlock(app: App, primary: boolean): HTMLElement[] {
-  const big = (label: string, sub: string, ic: string, onclick: () => void, kind = 'secondary') =>
-    h('button', { class: `menu-btn btn-${kind}`, onclick }, icon(ic), h('span', { class: 'menu-text' }, h('strong', null, label), h('small', null, sub)));
+  const big = (label: string, sub: string, ic: Icon3dName, onclick: () => void, kind = 'secondary') =>
+    h('button', { class: `menu-btn btn-${kind}`, onclick }, icon3d(ic), h('span', { class: 'menu-text' }, h('strong', null, label), h('small', null, sub)));
   const set = activeSet();
   return [
     h('h2', { class: 'section-title' }, 'Jouer en ligne (2 à 4 joueurs)'),
     liveCount(app),
     trialBanner(app),
-    big('Créer une partie', `Publique ou privée · jeu « ${set.name} », ${gridSizeLabel(set).toLowerCase()}`, ICONS.plus, () => app.openCreate(), primary ? 'primary' : 'secondary'),
-    big('Rejoindre une partie', 'Liste en direct, ou code d’une partie privée', ICONS.list, () => app.openBrowse()),
-    big('Partie aléatoire', 'La partie qui attend depuis le plus longtemps', ICONS.dice, () => void app.openSeek()),
+    big('Créer une partie', `Publique ou privée · jeu « ${set.name} », ${gridSizeLabel(set).toLowerCase()}`, 'cannon', () => app.openCreate(), primary ? 'primary' : 'secondary'),
+    big('Rejoindre une partie', 'Liste en direct, ou code d’une partie privée', 'compass', () => app.openBrowse()),
+    big('Partie aléatoire', 'La partie qui attend depuis le plus longtemps', 'dice', () => void app.openSeek()),
   ].filter((x): x is HTMLElement => x !== null);
 }
 

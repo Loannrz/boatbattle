@@ -8,12 +8,12 @@
 
 import { COLOR_IDS } from '../config/pieces';
 
-export const THEME_IDS = ['papier', 'nuit', 'neon', 'ardoise', 'ocean', 'contraste'] as const;
+export const THEME_IDS = ['arene', 'papier', 'nuit', 'neon', 'ardoise', 'ocean', 'contraste'] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 /** Choix enregistré : un thème précis, ou « auto » (suit le mode clair ou sombre du système). */
 export type ThemeChoice = ThemeId | 'auto';
 
-export const DEFAULT_THEME: ThemeId = 'papier';
+export const DEFAULT_THEME: ThemeId = 'arene';
 /** Thèmes choisis par « Automatique ». */
 export const AUTO_LIGHT: ThemeId = 'papier';
 export const AUTO_DARK: ThemeId = 'nuit';
@@ -31,6 +31,7 @@ export interface ThemeInfo {
 }
 
 export const THEMES: readonly ThemeInfo[] = [
+  { id: 'arene', name: 'Arène', desc: 'Bleu royal vif, or et relief, façon jeu de stratégie.', themeColor: '#1A3FA8', dark: true },
   { id: 'papier', name: 'Papier', desc: 'Feuille crème, crayon et fil rouge.', themeColor: '#F3EEE3', dark: false },
   { id: 'nuit', name: 'Nuit', desc: 'Sombre et doux pour les yeux.', themeColor: '#161B26', dark: true },
   { id: 'neon', name: 'Néon', desc: 'Fond noir, traits et laser lumineux.', themeColor: '#090B16', dark: true },
@@ -59,9 +60,11 @@ export const THEME_TOKENS: readonly string[] = [
   // pièces blindées (trait de la plaque et liseré)
   'armor-ink', 'armor-light',
   'tag-multi', 'tag-mode', 'on-tag', 'banner-warn', 'toast-bg', 'toast-ink',
+  // relief : contour épais, reflet, ombre basse, or, ruban, plateau, barre de titre
+  'outline', 'gloss', 'bevel-lo', 'lip', 'gold', 'gold-hi', 'gold-lo', 'on-gold', 'ribbon', 'ribbon-lo', 'on-ribbon', 'board', 'board-2', 'bar-a', 'bar-b', 'on-bar',
 ];
 
-/** Valeur enregistrée inconnue ou absente : Papier. */
+/** Valeur enregistrée inconnue ou absente : Arène. */
 export function sanitizeThemeChoice(value: unknown): ThemeChoice {
   if (value === 'auto') return 'auto';
   return typeof value === 'string' && (THEME_IDS as readonly string[]).includes(value) ? (value as ThemeId) : DEFAULT_THEME;

@@ -141,6 +141,12 @@
 :root[data-fx-piece-relief='off'] .piece-body {
   filter: none;
 }
+/* piece-relief : plus de galbe sur les pièces ni de biseau sur les cases */
+:root[data-fx-piece-relief='off'] .piece-sheen,
+:root[data-fx-piece-relief='off'] .piece-sheen-edge,
+:root[data-fx-piece-relief='off'] .cell-bevel {
+  display: none;
+}
 
 /* grid-coords : lettres et chiffres des bords masqués (les boutons de tir restent) */
 :root[data-fx-grid-coords='off'] .edge-label {

@@ -1,15 +1,109 @@
 /* =====================================================================
    Boatbattle — thèmes visuels.
    Chaque thème redéfinit TOUTES les variables ci-dessous (le test src/ui/themes.test.ts
-   le vérifie). Papier est le thème par défaut (:root) ; les autres s'activent avec
+   le vérifie). Arène est le thème par défaut (:root) ; les autres s'activent avec
    <html data-theme="..."> (voir src/ui/themes.ts). Les vignettes des Réglages utilisent
    [data-theme-preview="..."] pour montrer un thème sans l'appliquer.
    Les variables --piece-* ne changent QUE le rendu des couleurs de pièces ; leurs noms
    (rouge, bleu...) et la palette du jeu (src/config/pieces.ts) ne changent jamais.
    ===================================================================== */
 
-/* Papier : feuille crème sur la table (thème par défaut, couleurs d’origine). */
+/* Arène : bleu royal vif, or et rouge, formes épaisses en relief (thème par défaut). */
 :root,
+:root[data-theme="arene"],
+[data-theme-preview="arene"] {
+  color-scheme: dark;
+  --table: #0b1f5e;
+  --paper: #16348a;
+  --paper-2: #12297a;
+  --paper-3: #1f45ad;
+  --ink: #ffffff;
+  --graphite: #dbe6ff;
+  --muted: #c9d8ff;
+  --on-graphite: #0b1f5e;
+  --line: rgba(150, 185, 255, 0.3);
+  --line-strong: rgba(170, 200, 255, 0.6);
+  --accent: #ffc62d;
+  --on-accent: #3a2400;
+  --accent-soft: rgba(255, 198, 45, 0.2);
+  --thread: #ff5a4f;
+  --thread-soft: rgba(255, 90, 79, 0.3);
+  --ok: #5ee08a;
+  --ok-soft: rgba(94, 224, 138, 0.2);
+  --ok-faint: rgba(94, 224, 138, 0.12);
+  --warn: #ffcf5a;
+  --warn-faint: rgba(255, 207, 90, 0.12);
+  --danger: #ff8478;
+  --danger-soft: rgba(255, 132, 120, 0.2);
+  --danger-faint: #4a1a3a;
+  --on-danger: #2a0603;
+  --focus: #ffffff;
+  --focus-width: 3px;
+  --shadow-sm: 0 2px 0 rgba(3, 10, 44, 0.55), 0 3px 6px rgba(3, 10, 44, 0.35);
+  --shadow-md: 0 3px 0 rgba(3, 10, 44, 0.55), 0 8px 18px rgba(3, 10, 44, 0.45);
+  --shadow-lg: 0 14px 34px rgba(2, 8, 38, 0.7);
+  --shadow-ink: #020a2c;
+  --scrim: rgba(3, 10, 40, 0.7);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48'%3E%3Cpath d='M24 0l24 24-24 24L0 24z' fill='none' stroke='%23ffffff' stroke-opacity='.05' stroke-width='2'/%3E%3C/svg%3E");
+  --grid-line: #8fb2ff;
+  --grid-opacity: 0.5;
+  --grid-width: 0.3;
+  --frame-line: #b9d0ff;
+  --frame-opacity: 0.9;
+  --frame-width: 0.6;
+  --laser-width: 0.6;
+  --laser-filter: drop-shadow(0 0 1px rgba(255, 90, 79, 0.9));
+  --edge-width: 0.5;
+  --edge-tone: #000000;
+  --edge-keep: 62%;
+  --mirror-keep: 50%;
+  --piece-letter: #0b1740;
+  --on-piece: #0b1740;
+  --cell-border: rgba(190, 215, 255, 0.4);
+  --piece-rouge: #ff6b5c;
+  --piece-orange: #ff9f43;
+  --piece-jaune: #ffd84a;
+  --piece-vert: #5ddb7c;
+  --piece-bleu: #5c9bff;
+  --piece-mauve: #b685ff;
+  --piece-turquoise: #3fe0d0;
+  --piece-gris: #b5bdd0;
+  --spell: #c9a6ff;
+  --on-spell: #190a40;
+  --armor-ink: #eaf1ff;
+  --armor-light: #0b1f5e;
+  --spell-ink: #d9c7ff;
+  --on-spell-ink: #190a40;
+  --spell-fill: rgba(201, 166, 255, 0.22);
+  --spell-faint: rgba(201, 166, 255, 0.1);
+  --spell-wash: rgba(201, 166, 255, 0.26);
+  --spell-halo: rgba(11, 31, 94, 0.85);
+  --spell-active: rgba(201, 166, 255, 0.42);
+  --tag-multi: #5fd4ff;
+  --tag-mode: #ffc46a;
+  --on-tag: #06173a;
+  --banner-warn: #4a3a14;
+  --toast-bg: #0a1a52;
+  --toast-ink: #ffffff;
+  --outline: #050f3a;
+  --gloss: rgba(255, 255, 255, 0.38);
+  --bevel-lo: rgba(0, 0, 50, 0.4);
+  --lip: #0a1a52;
+  --gold: #ffc62d;
+  --gold-hi: #ffe27a;
+  --gold-lo: #f29a0f;
+  --on-gold: #3a2400;
+  --ribbon: #d92b3c;
+  --ribbon-lo: #a8182a;
+  --on-ribbon: #ffffff;
+  --board: #12307d;
+  --board-2: #0c2262;
+  --bar-a: #2a5fe0;
+  --bar-b: #1a3fa8;
+  --on-bar: #ffffff;
+}
+
+/* Papier : feuille crème sur la table (couleurs d’origine des pièces). */
 :root[data-theme="papier"],
 [data-theme-preview="papier"] {
   color-scheme: light;
@@ -85,6 +179,22 @@
   --banner-warn: #f5e6c8;
   --toast-bg: #2b2824;
   --toast-ink: #fbf8f1;
+  --outline: #3b2f20;
+  --gloss: rgba(255, 255, 255, 0.65);
+  --bevel-lo: rgba(60, 40, 20, 0.14);
+  --lip: #d9cfbb;
+  --gold: #e8b32a;
+  --gold-hi: #f7d56a;
+  --gold-lo: #c98a10;
+  --on-gold: #3a2600;
+  --ribbon: #b3261e;
+  --ribbon-lo: #85180f;
+  --on-ribbon: #ffffff;
+  --board: #fbf8f1;
+  --board-2: #f3eee3;
+  --bar-a: #fbf8f1;
+  --bar-b: #f3eee3;
+  --on-bar: #23201b;
 }
 
 /* Nuit : sombre et doux pour les yeux, bleu-gris, accent bleu clair. */
@@ -163,6 +273,22 @@
   --banner-warn: #3b3220;
   --toast-bg: #2e374a;
   --toast-ink: #e8eaf0;
+  --outline: #05070c;
+  --gloss: rgba(255, 255, 255, 0.14);
+  --bevel-lo: rgba(0, 0, 0, 0.35);
+  --lip: #0d1118;
+  --gold: #e2b35a;
+  --gold-hi: #f2d28b;
+  --gold-lo: #b98428;
+  --on-gold: #241800;
+  --ribbon: #c8443f;
+  --ribbon-lo: #8f2723;
+  --on-ribbon: #ffffff;
+  --board: #1a202c;
+  --board-2: #161b26;
+  --bar-a: #232b3b;
+  --bar-b: #1a202c;
+  --on-bar: #e8eaf0;
 }
 
 /* Néon : fond presque noir, traits lumineux, laser rose qui brille. */
@@ -241,6 +367,22 @@
   --banner-warn: #2e2608;
   --toast-bg: #1a1d3a;
   --toast-ink: #f2f4ff;
+  --outline: #000000;
+  --gloss: rgba(255, 255, 255, 0.14);
+  --bevel-lo: rgba(0, 0, 0, 0.5);
+  --lip: #02030a;
+  --gold: #ffd23f;
+  --gold-hi: #fff08a;
+  --gold-lo: #e0a000;
+  --on-gold: #1a1000;
+  --ribbon: #e0185e;
+  --ribbon-lo: #8f0f3c;
+  --on-ribbon: #ffffff;
+  --board: #0d0f1c;
+  --board-2: #090b16;
+  --bar-a: #161a33;
+  --bar-b: #0d0f1c;
+  --on-bar: #f2f4ff;
 }
 
 /* Ardoise : tableau noir (vert-gris foncé) et traits de craie. */
@@ -319,6 +461,22 @@
   --banner-warn: #463d24;
   --toast-bg: #3a4644;
   --toast-ink: #f1f1e8;
+  --outline: #0f1413;
+  --gloss: rgba(255, 255, 255, 0.12);
+  --bevel-lo: rgba(0, 0, 0, 0.35);
+  --lip: #141a19;
+  --gold: #f2d680;
+  --gold-hi: #fbe9ab;
+  --gold-lo: #c9a63e;
+  --on-gold: #2a2000;
+  --ribbon: #b5483c;
+  --ribbon-lo: #7d2c24;
+  --on-ribbon: #ffffff;
+  --board: #2a3330;
+  --board-2: #232b29;
+  --bar-a: #364140;
+  --bar-b: #2a3330;
+  --on-bar: #f1f1e8;
 }
 
 /* Océan : bleus profonds, accent cyan, laser corail. */
@@ -397,6 +555,22 @@
   --banner-warn: #37361f;
   --toast-bg: #1d4466;
   --toast-ink: #e6f2ff;
+  --outline: #02101c;
+  --gloss: rgba(255, 255, 255, 0.16);
+  --bevel-lo: rgba(0, 10, 30, 0.4);
+  --lip: #061523;
+  --gold: #ffcf4d;
+  --gold-hi: #ffe589;
+  --gold-lo: #e0a010;
+  --on-gold: #2a1c00;
+  --ribbon: #cc3d31;
+  --ribbon-lo: #962a20;
+  --on-ribbon: #ffffff;
+  --board: #0e2a43;
+  --board-2: #0a2238;
+  --bar-a: #15395a;
+  --bar-b: #0e2a43;
+  --on-bar: #e6f2ff;
 }
 
 /* Contraste élevé : noir et blanc francs, traits épais, couleurs sans équivoque. */
@@ -475,6 +649,22 @@
   --banner-warn: #ffe9a8;
   --toast-bg: #000000;
   --toast-ink: #ffffff;
+  --outline: #000000;
+  --gloss: rgba(255, 255, 255, 0);
+  --bevel-lo: rgba(0, 0, 0, 0);
+  --lip: #000000;
+  --gold: #ffd400;
+  --gold-hi: #ffe55c;
+  --gold-lo: #cc9a00;
+  --on-gold: #000000;
+  --ribbon: #d10000;
+  --ribbon-lo: #8a0000;
+  --on-ribbon: #ffffff;
+  --board: #ffffff;
+  --board-2: #ececec;
+  --bar-a: #ffffff;
+  --bar-b: #ffffff;
+  --on-bar: #000000;
 }
 
 /* ============ Sélecteur de thème (Réglages) ============ */

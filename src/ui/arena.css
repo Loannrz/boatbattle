@@ -1,0 +1,806 @@
+/* =====================================================================
+   Boatbattle — style « Arène » : formes épaisses et arrondies, contours marqués, boutons en relief
+   qui s'enfoncent à l'appui, reflets, rubans pour les titres, cadres de cartes.
+
+   Chargé EN DERNIER (main.ts) : il habille les composants communs de styles.css, polish.css et des
+   autres feuilles. Toutes les couleurs viennent des variables de thème (themes.css) : le relief marche
+   donc dans les sept thèmes. Pas de blur ni de drop-shadow : box-shadow et dégradés seulement.
+   Les mouvements ne touchent que transform et opacity.
+   ===================================================================== */
+
+:root {
+  --display: 'Lilita One', 'Newsreader', Georgia, 'Times New Roman', serif;
+  --press: 4px;
+  --radius: 14px;
+  --radius-sm: 12px;
+  --tap: 48px;
+  /* ombre sourde sous les objets (couleur d'ombre du thème) */
+  --drop: color-mix(in srgb, var(--shadow-ink) 38%, transparent);
+}
+
+html {
+  font-synthesis: none;
+}
+
+/* ---------- Typographie : police d'affichage épaisse pour les titres, boutons et chiffres ---------- */
+h1,
+h2,
+h3,
+.brand,
+.screen-title,
+.turn,
+.btn,
+.seg,
+.tab,
+.tool,
+.menu-btn strong,
+.section-title,
+.turn-banner,
+.badge,
+.tag,
+.stats dd,
+.rank,
+.step h2,
+.modal h2,
+.focus-title,
+.edge-label,
+.piece-letter,
+.topbar h1,
+.result-hero h1,
+.handoff-box h1,
+.over h3,
+.step h2 {
+  font-family: var(--display);
+  font-weight: 400;
+  font-style: normal;
+}
+.tagline {
+  font-family: var(--sans);
+  font-style: normal;
+  font-weight: 600;
+}
+.btn,
+.seg,
+.tab,
+.tool {
+  letter-spacing: 0.02em;
+}
+
+/* ---------- Boutons : relief, contour épais, enfoncement à l'appui ---------- */
+:root .btn {
+  min-height: var(--tap);
+  padding: 9px 18px;
+  border: 2px solid var(--outline);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--paper-3) 80%, white), var(--paper-3));
+  color: var(--ink);
+  font-size: 1.02rem;
+  line-height: 1.15;
+  box-shadow: inset 0 2px 0 var(--gloss), inset 0 -3px 0 var(--bevel-lo), 0 var(--press) 0 var(--outline), 0 calc(var(--press) + 3px) 8px -2px var(--drop);
+  text-shadow: 0 1px 0 color-mix(in srgb, var(--outline) 22%, transparent);
+  margin-bottom: var(--press);
+  transition: transform 90ms var(--ease-out), filter 90ms;
+}
+:root .btn:active:not(:disabled) {
+  transform: translateY(var(--press));
+  filter: none;
+  box-shadow: inset 0 2px 0 var(--gloss), inset 0 -2px 0 var(--bevel-lo), 0 0 0 var(--outline), 0 1px 3px -1px var(--drop);
+}
+:root .btn-primary {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, white), var(--accent) 55%, color-mix(in srgb, var(--accent) 88%, black));
+  color: var(--on-accent);
+  border-color: var(--outline);
+  text-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 60%, white);
+}
+:root .btn-danger {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--danger) 86%, white), var(--danger) 55%, color-mix(in srgb, var(--danger) 86%, black));
+  color: var(--on-danger);
+  border-color: var(--outline);
+  text-shadow: none;
+}
+:root .btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--accent);
+  text-shadow: none;
+  margin-bottom: 0;
+}
+:root .btn-ghost:active:not(:disabled) {
+  transform: scale(0.97);
+  box-shadow: none;
+  background: var(--accent-soft);
+}
+:root .btn:disabled {
+  opacity: 0.5;
+  filter: saturate(0.5);
+  box-shadow: inset 0 2px 0 var(--gloss), 0 var(--press) 0 var(--outline);
+}
+:root .btn-lg {
+  min-height: 58px;
+  font-size: 1.18rem;
+  border-radius: 16px;
+}
+:root .btn-sm {
+  min-height: 44px;
+  padding: 6px 14px;
+  font-size: 0.95rem;
+}
+@media (hover: hover) {
+  :root .btn:hover:not(:disabled):not(.btn-ghost) {
+    filter: brightness(1.06);
+    box-shadow: inset 0 2px 0 var(--gloss), inset 0 -3px 0 var(--bevel-lo), 0 var(--press) 0 var(--outline), 0 calc(var(--press) + 3px) 8px -2px var(--drop);
+  }
+}
+:root .btn-row {
+  gap: 10px;
+}
+
+/* ---------- Gros boutons de menu (accueil, parties en ligne) ---------- */
+:root .menu-btn {
+  min-height: 76px;
+  gap: 12px;
+  padding: 10px 14px 10px 10px;
+  border: 2px solid var(--outline);
+  border-radius: 18px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--paper-3) 80%, white), var(--paper-3));
+  box-shadow: inset 0 2px 0 var(--gloss), inset 0 -4px 0 var(--bevel-lo), 0 5px 0 var(--outline), 0 9px 12px -3px var(--drop);
+  margin-bottom: 5px;
+  color: var(--ink);
+  transition: transform 90ms var(--ease-out), filter 90ms;
+}
+:root .menu-btn:active {
+  transform: translateY(5px);
+  box-shadow: inset 0 2px 0 var(--gloss), inset 0 -3px 0 var(--bevel-lo), 0 0 0 var(--outline), 0 1px 3px -1px var(--drop);
+}
+@media (hover: hover) {
+  :root .menu-btn:hover {
+    transform: none;
+    filter: brightness(1.05);
+    border-color: var(--outline);
+    box-shadow: inset 0 2px 0 var(--gloss), inset 0 -4px 0 var(--bevel-lo), 0 5px 0 var(--outline), 0 9px 12px -3px var(--drop);
+  }
+  :root .menu-btn:active {
+    transform: translateY(5px);
+  }
+}
+:root .menu-btn.btn-primary {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, white), var(--accent) 55%, color-mix(in srgb, var(--accent) 88%, black));
+  color: var(--on-accent);
+}
+:root .menu-btn .menu-text strong {
+  font-size: 1.14rem;
+  line-height: 1.15;
+  letter-spacing: 0.015em;
+}
+:root .menu-btn .menu-text small {
+  font-family: var(--sans);
+  font-weight: 600;
+  font-size: 0.8rem;
+  line-height: 1.25;
+  opacity: 0.92;
+}
+:root .menu-btn::after {
+  width: 9px;
+  height: 9px;
+  border-width: 3px 3px 0 0;
+  opacity: 0.6;
+}
+/* icônes 3D : posées directement sur le bouton, sans cadre */
+.ic3d {
+  display: block;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  overflow: visible;
+}
+.ic3d .o {
+  stroke: var(--outline);
+  stroke-width: 3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.ic3d .o2 {
+  stroke: var(--outline);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.ic3d .sh {
+  fill: var(--outline);
+  opacity: 0.32;
+}
+.ic3d .gl,
+.ic3d .hi {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: round;
+  opacity: 0.6;
+}
+.ic3d .hi {
+  fill: #fff;
+  stroke: none;
+  opacity: 0.4;
+}
+.ic3d path.hi:not([fill]) {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+:root .menu-btn > .ic3d {
+  width: 54px;
+  height: 54px;
+  margin: -4px 0 -4px 0;
+}
+:root .menu-btn > .icon {
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--paper-2);
+  color: var(--accent);
+  box-shadow: inset 0 2px 0 var(--bevel-lo), inset 0 0 0 2px var(--outline);
+}
+:root .menu-btn.btn-primary > .icon {
+  background: color-mix(in srgb, var(--on-accent) 18%, transparent);
+  color: var(--on-accent);
+}
+/* Cartes carrées en grille de deux (accueil) */
+.home-tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+:root .menu-btn.tile {
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  text-align: center;
+  min-height: 132px;
+  padding: 12px 10px 12px;
+  gap: 4px;
+}
+:root .menu-btn.tile::after {
+  display: none;
+}
+:root .menu-btn.tile > .ic3d,
+:root .menu-btn.tile > .pf-entry-avatar {
+  width: 56px;
+  height: 56px;
+  margin: 0;
+}
+:root .menu-btn.tile > .menu-text {
+  flex: 0 1 auto;
+  align-items: center;
+}
+:root .menu-btn.tile .menu-text strong {
+  font-size: 1.05rem;
+}
+.pf-entry-avatar {
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--outline), 0 3px 0 3px var(--outline);
+}
+.home-tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.home-tools .btn {
+  min-width: 0;
+}
+
+/* ---------- Accueil : en-tête compact, nom de marque en relief ---------- */
+.home {
+  gap: 14px;
+}
+.hero {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: left;
+  padding: 2px 0 6px;
+}
+.hero-text {
+  min-width: 0;
+}
+.logo {
+  flex: none;
+  width: 76px;
+  height: 76px;
+  margin: 0;
+  filter: none;
+}
+.logo .ic3d {
+  width: 100%;
+  height: 100%;
+}
+.brand {
+  font-size: 2.4rem;
+  line-height: 1.05;
+  letter-spacing: 0.03em;
+  color: var(--gold);
+  -webkit-text-stroke: 6px var(--outline);
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 var(--outline);
+  margin: 0 0 2px;
+}
+.tagline {
+  margin: 4px 0 0;
+  color: var(--graphite);
+  font-size: 0.86rem;
+}
+.name-field {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.name-field > span {
+  font-family: var(--display);
+  font-size: 1rem;
+  color: var(--ink);
+  flex: none;
+}
+.name-field .input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- Rubans pour les titres de section ---------- */
+.section-title {
+  position: relative;
+  isolation: isolate;
+  align-self: center;
+  width: fit-content;
+  max-width: calc(100% - 44px);
+  margin: 12px auto 2px;
+  padding: 5px 18px;
+  display: block;
+  text-align: center;
+  font-size: 0.98rem;
+  letter-spacing: 0.03em;
+  text-transform: none;
+  color: var(--on-ribbon);
+  background: linear-gradient(180deg, var(--ribbon), color-mix(in srgb, var(--ribbon) 72%, var(--ribbon-lo)));
+  border: 2px solid var(--outline);
+  border-radius: 6px;
+  box-shadow: inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline);
+  text-shadow: 0 1px 0 var(--ribbon-lo);
+}
+.section-title::before,
+.section-title::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 7px;
+  width: 22px;
+  height: 100%;
+  flex: none;
+  background: var(--ribbon-lo);
+  border: 2px solid var(--outline);
+}
+.section-title::before {
+  left: -17px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 38% 50%);
+}
+.section-title::after {
+  right: -17px;
+  clip-path: polygon(0 0, 100% 0, 62% 50%, 100% 100%, 0 100%);
+}
+/* titre de carte ou de réglages : simple, sans ruban */
+.card .section-title,
+.paper-card .section-title,
+.step .section-title,
+.modal .section-title {
+  align-self: flex-start;
+  margin: 0 0 4px;
+  padding: 0;
+  display: block;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  text-shadow: none;
+  color: var(--ink);
+  font-size: 1.1rem;
+  max-width: none;
+  width: auto;
+  text-align: left;
+}
+.card .section-title::before,
+.card .section-title::after,
+.paper-card .section-title::before,
+.paper-card .section-title::after,
+.step .section-title::before,
+.step .section-title::after,
+.modal .section-title::before,
+.modal .section-title::after {
+  display: none;
+}
+
+/* ---------- Cartes et cadres ---------- */
+:root .card,
+:root .paper-card,
+:root .step,
+:root .set-card,
+:root .selbar,
+:root .hist-card,
+:root .board-card {
+  border: 2px solid var(--outline);
+  border-radius: 16px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--paper) 90%, white), var(--paper));
+  box-shadow: inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline), 0 7px 10px -3px var(--drop);
+}
+:root .card-result {
+  border-left: 2px solid var(--outline);
+  box-shadow: inset 5px 0 0 var(--accent), inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline), 0 7px 10px -3px var(--drop);
+}
+:root .card-incoming {
+  border-left: 2px solid var(--outline);
+  box-shadow: inset 5px 0 0 var(--thread), inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline), 0 7px 10px -3px var(--drop);
+}
+:root .set-card.active {
+  background: linear-gradient(180deg, var(--accent-soft), transparent 70%), var(--paper);
+  box-shadow: inset 0 0 0 2px var(--accent), inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline);
+}
+.paper-card,
+.step {
+  margin-bottom: 3px;
+}
+:root .notice,
+:root .muted.center {
+  border: 2px dashed var(--line-strong);
+  border-radius: 16px;
+  background: var(--paper-2);
+}
+:root .banner {
+  border: 2px solid var(--outline);
+  border-radius: 14px;
+  box-shadow: inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline);
+}
+:root .tuto-offer {
+  border: 2px solid var(--outline);
+  border-style: solid;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--gold) 22%, var(--paper)), var(--paper));
+  border-radius: 16px;
+  box-shadow: inset 0 2px 0 var(--gloss), 0 4px 0 var(--outline);
+  margin-bottom: 4px;
+}
+.trial-note {
+  border-style: solid;
+  border-width: 2px;
+  border-color: var(--line-strong);
+}
+.live-count {
+  justify-content: center;
+  font-family: var(--display);
+  letter-spacing: 0.02em;
+  font-size: 1rem;
+}
+
+/* ---------- Champs, segments, interrupteurs ---------- */
+:root .input {
+  border: 2px solid var(--outline);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--paper-2) 92%, black);
+  color: var(--ink);
+  box-shadow: inset 0 3px 0 var(--bevel-lo), inset 0 -2px 0 var(--gloss);
+}
+:root .input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+:root .input:focus {
+  border-color: var(--accent);
+  box-shadow: inset 0 3px 0 var(--bevel-lo), 0 0 0 3px var(--accent-soft);
+}
+:root select.input,
+:root .select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 38px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink) 50%), linear-gradient(135deg, var(--ink) 50%, transparent 50%);
+  background-position: calc(100% - 20px) 52%, calc(100% - 14px) 52%;
+  background-size: 6px 6px, 6px 6px;
+  background-repeat: no-repeat;
+}
+.field {
+  color: var(--graphite);
+  font-weight: 600;
+}
+:root .segmented {
+  border: 2px solid var(--outline);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--paper-2) 88%, black);
+  box-shadow: inset 0 3px 0 var(--bevel-lo);
+  padding: 4px;
+  gap: 4px;
+}
+:root .seg {
+  border-radius: 12px;
+  border: 2px solid transparent;
+  color: var(--graphite);
+  font-size: 1rem;
+}
+:root .seg.active {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, white), var(--accent) 55%, color-mix(in srgb, var(--accent) 88%, black));
+  color: var(--on-accent);
+  border-color: var(--outline);
+  box-shadow: inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline);
+  text-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 60%, white);
+}
+:root .check-row input[type='checkbox'] {
+  width: 54px;
+  height: 32px;
+  border-radius: 16px;
+  border: 2px solid var(--outline);
+  background: color-mix(in srgb, var(--paper-2) 88%, black);
+  box-shadow: inset 0 3px 0 var(--bevel-lo);
+}
+:root .check-row input[type='checkbox']::before {
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  background: linear-gradient(180deg, var(--paper), var(--paper-3));
+  border: 2px solid var(--outline);
+  box-shadow: inset 0 2px 0 var(--gloss);
+}
+:root .check-row input[type='checkbox']:checked {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, white), var(--accent));
+  border-color: var(--outline);
+}
+:root .check-row input[type='checkbox']:checked::before {
+  background: linear-gradient(180deg, var(--paper), var(--paper-3));
+  transform: translateX(22px);
+}
+:root .check-row input[type='checkbox']:checked:active::before {
+  transform: translateX(18px);
+}
+
+/* ---------- Barre de titre (en-têtes d'écran) ---------- */
+:root .topbar {
+  background: linear-gradient(180deg, var(--bar-a), var(--bar-b));
+  color: var(--on-bar);
+  border-bottom: 3px solid var(--outline);
+  box-shadow: inset 0 2px 0 var(--gloss), 0 3px 0 var(--lip), 0 6px 10px -4px var(--drop);
+  padding-bottom: 6px;
+  margin-bottom: 3px;
+}
+:root .topbar h1 {
+  font-size: 1.35rem;
+  letter-spacing: 0.02em;
+  color: var(--on-bar);
+}
+:root .topbar .icon-btn {
+  color: var(--on-bar);
+}
+:root .topbar .icon-btn:active {
+  background: color-mix(in srgb, var(--on-bar) 18%, transparent);
+}
+:root .topbar .players,
+:root .topbar .players .vs {
+  color: color-mix(in srgb, var(--on-bar) 88%, transparent);
+}
+:root .topbar .players .me,
+:root .topbar .turn,
+:root .topbar .turn-me {
+  color: var(--on-bar);
+}
+:root .topbar .muted,
+:root .topbar .conn-ok,
+:root .topbar .conn-off {
+  color: var(--on-bar);
+}
+:root .icon-btn.big {
+  border: 2px solid var(--outline);
+  border-radius: 14px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--paper-3) 80%, white), var(--paper-3));
+  color: var(--ink);
+  box-shadow: inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline);
+}
+:root .icon-btn.big:active {
+  transform: translateY(3px);
+  box-shadow: inset 0 2px 0 var(--gloss), 0 0 0 var(--outline);
+}
+:root .screen-title {
+  font-size: 1.45rem;
+  color: var(--ink);
+}
+:root .screen-title .count {
+  background: var(--paper-3);
+  border: 2px solid var(--outline);
+  color: var(--ink);
+  font-family: var(--display);
+  font-weight: 400;
+}
+
+/* ---------- Plateau : cadre en relief, cases biseautées, pièces galbées ---------- */
+:root .board-wrap {
+  background: linear-gradient(180deg, var(--board), var(--board-2));
+  border: 3px solid var(--outline);
+  border-radius: 14px;
+  box-shadow: inset 0 2px 0 var(--gloss), inset 0 -3px 0 var(--bevel-lo), 0 4px 0 var(--outline), 0 9px 12px -3px var(--drop);
+}
+:root .spell-demo-wrap .board-wrap,
+:root .board-card .board-wrap,
+:root .boards-grid .board-wrap,
+:root .thumb-box .board-wrap {
+  border-width: 2px;
+  border-radius: 9px;
+  box-shadow: inset 0 1px 0 var(--gloss), 0 2px 0 var(--outline);
+}
+.cell-bevel-hi {
+  fill: none;
+  stroke: var(--gloss);
+  stroke-width: 0.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cell-bevel-lo {
+  fill: none;
+  stroke: var(--bevel-lo);
+  stroke-width: 0.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.piece-sheen {
+  pointer-events: none;
+}
+.piece-sheen-edge {
+  fill: none;
+  stroke: var(--gloss);
+  stroke-width: 0.35;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.piece-sunk .piece-sheen,
+.piece-sunk .piece-sheen-edge,
+.piece-guess .piece-sheen,
+.piece-guess .piece-sheen-edge {
+  opacity: 0;
+}
+:root .edge-btn {
+  fill: color-mix(in srgb, var(--paper-3) 88%, white);
+  stroke: var(--outline);
+  stroke-width: 0.3;
+}
+:root .edge-selected {
+  fill: var(--accent);
+  stroke: var(--outline);
+  stroke-width: 0.4;
+}
+.edge-label {
+  letter-spacing: 0.02em;
+}
+
+/* ---------- Onglets du bas, barre d'actions, bandeau de tour ---------- */
+:root .tabbar {
+  background: linear-gradient(180deg, var(--bar-a), var(--bar-b));
+  border-top: 3px solid var(--outline);
+  box-shadow: inset 0 2px 0 var(--gloss);
+}
+:root .tab {
+  color: var(--on-bar);
+  opacity: 0.8;
+}
+:root .tab.active {
+  color: var(--on-bar);
+  opacity: 1;
+}
+:root .tab.active::before {
+  height: 4px;
+  border-radius: 0 0 4px 4px;
+  background: var(--gold);
+}
+:root .actionbar {
+  background: linear-gradient(180deg, var(--paper), var(--paper-2));
+  border-top: 3px solid var(--outline);
+  box-shadow: inset 0 2px 0 var(--gloss);
+}
+:root .turn-banner {
+  border-bottom: 3px solid var(--outline);
+  background: var(--paper-3);
+  color: var(--graphite);
+  font-size: 1.12rem;
+  letter-spacing: 0.02em;
+}
+:root .turn-banner.mine {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, white), var(--accent) 60%, color-mix(in srgb, var(--accent) 88%, black));
+  color: var(--on-accent);
+  text-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 60%, white);
+  box-shadow: inset 0 2px 0 var(--gloss);
+}
+:root .badge,
+:root .tag {
+  border: 2px solid var(--outline);
+  box-shadow: inset 0 1px 0 var(--gloss);
+}
+:root .chip {
+  border: 2px solid var(--outline);
+}
+:root .tool {
+  border: 2px solid var(--outline);
+  border-radius: 12px;
+  box-shadow: inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline);
+}
+:root .tool:active {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--outline);
+}
+:root .tool.active {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+:root .btn-fire {
+  font-size: 1.2rem;
+}
+
+/* ---------- Fenêtres, notifications ---------- */
+:root .modal {
+  border: 3px solid var(--outline);
+  border-radius: 22px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--paper) 90%, white), var(--paper));
+  box-shadow: inset 0 2px 0 var(--gloss), 0 6px 0 var(--outline), var(--shadow-lg);
+}
+:root .modal h2 {
+  font-size: 1.5rem;
+  color: var(--ink);
+}
+:root .modal-actions {
+  background: transparent;
+  border-top: 2px solid var(--line);
+}
+:root .toast {
+  border: 2px solid var(--outline);
+  border-radius: 16px;
+  box-shadow: inset 0 2px 0 var(--gloss), 0 4px 0 var(--outline), var(--shadow-lg);
+  font-weight: 600;
+}
+:root .update-bar {
+  border-top: 3px solid var(--outline);
+}
+
+/* ---------- Résultat de la partie ---------- */
+:root .result-hero h1 {
+  font-size: 2.4rem;
+  letter-spacing: 0.03em;
+}
+:root .stats div {
+  border: 2px solid var(--outline);
+  border-radius: 14px;
+  box-shadow: inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline);
+}
+
+/* ---------- Listes ---------- */
+:root .lobby-list li,
+:root .ranking li,
+:root .mode-row,
+:root .hist-owner {
+  border: 2px solid var(--outline);
+  border-radius: 14px;
+  box-shadow: inset 0 2px 0 var(--gloss), 0 3px 0 var(--outline);
+}
+:root .history-list li {
+  border-radius: 10px;
+}
+
+/* ---------- Mouvement réduit : on rend les objets fixes (le relief reste) ---------- */
+@media (prefers-reduced-motion: reduce) {
+  :root .btn,
+  :root .menu-btn {
+    transition: none;
+  }
+}
+
+/* ---------- Écran de combat : polices d'affichage, contours marqués ---------- */
+.vs-name,
+.vs-badge-vs,
+.vs-level,
+.vs-stats dd,
+.vs-stats strong,
+.vs-hint {
+  font-family: var(--display);
+  font-weight: 400;
+  font-style: normal;
+}
