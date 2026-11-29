@@ -14,7 +14,7 @@
  */
 
 import { MAX_GRID_SIZE, MIN_GRID_SIZE } from '../engine/geometry';
-import { isModeId, type GameModeId } from '../engine/modes';
+import { isModeId, modeAllowed, type GameModeId } from '../engine/modes';
 import { LIMITS, maxCellsFor } from '../engine/pieces';
 import { SPELL_IDS } from '../engine/spells';
 import { avatarFromCode, avatarToCode, type Avatar } from './avatar';
@@ -190,6 +190,7 @@ export function parseAd(raw: unknown): GameAd | null {
   if (x.h !== null && (typeof x.h !== 'string' || x.h.length > MAX_PUBLIC_JSON)) return null;
   if (!isInt(x.t, 0, MAX_TIME) || !isInt(x.a, 0, MAX_TIME)) return null;
   if (!isModeId(x.m) || !isInt(x.g, MIN_GRID_SIZE, MAX_GRID_SIZE)) return null;
+  if (!modeAllowed(x.m, 'online', x.s)) return null; // nombre de places incompatible avec le mode (Équipes : 4)
   if (typeof x.sn !== 'string' || x.sn.length > LIMITS.maxName * 2 || !isInt(x.sp, 1, LIMITS.maxPieces) || !isInt(x.sc, 1, maxCellsFor(x.g)) || !isHash(x.sh)) return null;
   if (!isInt(x.x, 0, SPELL_IDS.length) || !isInt(x.l, 0, 3600) || !TURN_LIMITS.includes(x.l)) return null;
   if (x.au !== 0 && x.au !== 1) return null;

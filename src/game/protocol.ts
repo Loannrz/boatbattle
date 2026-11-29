@@ -42,8 +42,9 @@ export type { PlayerIndex };
  * 9 : profils publics échangés dans le salon (message `profile`, pour l'écran de combat au lancement).
  * 10 : parties publiées en ligne (message `room` de l'hôte : places, nom, compte à rebours ; clé de reprise `rk` dans l'accueil du hub, message de hub `bye`).
  * 11 : sorts Miroirs, Ricochets (champ `edge` de l'action), Laser perçant, Télémètre (champ `len` d'un résultat de laser), Miroir truqué, Écho.
+ * 12 : modes Blitz, Chasse aux points, Amiral (champ `admiral` du résultat d'une déclaration), Équipes 2 contre 2.
  */
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 
 /** Tempête : nombre maximum de pièces déplacées (dans l'empreinte : changer la valeur change les règles). */
 export const SHUFFLE_MAX = 3;
@@ -143,8 +144,11 @@ export type Result =
   | ({ kind: 'shot'; reflected?: undefined } & ShotOutcome)
   /** Renvoi : le tir n'a pas traversé la grille visée, il est rejoué sur celle du tireur. Aucun résultat public. */
   | { kind: 'shot'; reflected: true; exit?: undefined; colors?: undefined; ghosts?: undefined; front?: undefined }
-  /** `shield` : pièce blindée touchée pour la première fois (juste, mais pas coulée). */
-  | { kind: 'claim'; ok: boolean; eliminated?: boolean; shield?: boolean }
+  /**
+   * `shield` : pièce blindée touchée pour la première fois (juste, mais pas coulée).
+   * `admiral` (mode Amiral) : la pièce coulée était le vaisseau amiral de la cible, qui est éliminée (`eliminated` aussi).
+   */
+  | { kind: 'claim'; ok: boolean; eliminated?: boolean; shield?: boolean; admiral?: true }
   | { kind: 'pass' }
   | SpellResult;
 
@@ -426,7 +430,9 @@ export function isValidResult(r: unknown, size: number = DEFAULT_GRID_SIZE): r i
   if (r.kind === 'claim') {
     if (typeof r.ok !== 'boolean' || (r.eliminated !== undefined && typeof r.eliminated !== 'boolean') || (r.shield !== undefined && typeof r.shield !== 'boolean')) return false;
     if (r.shield === true && (r.ok !== true || r.eliminated === true)) return false; // un bouclier touché est juste, mais ne coule (n'élimine) rien
-    return true;
+    // Amiral coulé : seulement une déclaration juste qui coule (pas un bouclier) et qui élimine. Le mode est vérifié par la session.
+    if (r.admiral !== undefined && !(r.admiral === true && r.ok === true && r.eliminated === true && r.shield !== true)) return false;
+    return Object.keys(r).every((k) => k === 'kind' || k === 'ok' || k === 'eliminated' || k === 'shield' || k === 'admiral');
   }
   if (r.kind === 'spell') return isValidSpellResult(r, size);
   if (r.kind === 'pass') return true;

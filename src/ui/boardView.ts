@@ -49,6 +49,8 @@ export interface BoardPiece extends Placement {
   reveal?: { elapsed: number; label?: string };
   /** Bouclier tout juste touché : petit choc (secousse, étincelle, fissure) joué depuis `elapsed` ms. */
   shock?: { elapsed: number };
+  /** Mode Amiral : mon vaisseau amiral (petite étoile dans son coin ; seulement sur ma propre grille). */
+  admiral?: boolean;
 }
 
 /** Déclaration ratée : la forme déclarée (cases absolues) vacille et coule. Joue depuis `elapsed` ms. */
@@ -352,6 +354,15 @@ export function drawPiece(piece: BoardPiece, catalog: Catalog, ox: number, oy: n
   if (piece.shock) {
     g.classList.add('piece-shock');
     g.style.setProperty('--rv-t', `${-Math.round(piece.shock.elapsed)}ms`);
+  }
+  if (piece.admiral) {
+    // Étoile dans le coin haut droit de la case la plus en haut à gauche de la pièce (à côté de la lettre)
+    const parts = placementParts(piece, catalog);
+    const top = [...parts].sort((a, b) => a.r - b.r || a.c - b.c)[0];
+    if (top) {
+      g.classList.add('piece-admiral');
+      g.append(s('text', { x: ox + top.c * U + 6.2, y: oy + top.r * U + 4.3, class: 'piece-admiral-mark', 'aria-hidden': 'true' }, '★'));
+    }
   }
   return g;
 }

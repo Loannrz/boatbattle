@@ -33,7 +33,7 @@ import { checkAchievementsSoon } from './achievementToast';
 import { renderHistory } from './screens/history';
 import { HistoryRecorder } from '../game/history';
 import { activeSet, gameModeSetting, spellConfig } from './library';
-import { resolveMode } from '../engine/modes';
+import { modeSeats, resolveMode } from '../engine/modes';
 import { handicapSentence } from './handicapView';
 import { fx } from './fx';
 import { showVersus, type VersusHandle } from './versus';
@@ -474,7 +474,8 @@ export class App {
         return s;
       },
       hostGame: () => {
-        const s = createHostSession(hostSetupFromSettings(name, defaultGameName(name), 2, true, true), store, keyFor('online', 0));
+        // Partie jumelée : le nombre de joueurs du mode des Réglages (Équipes 2 contre 2 : 4 places, jamais 2)
+        const s = createHostSession(hostSetupFromSettings(name, defaultGameName(name), modeSeats(gameModeSetting(), 2), true, true), store, keyFor('online', 0));
         s.setMyProfile(profile);
         return new HostGame(deps, s);
       },
@@ -484,7 +485,8 @@ export class App {
       const session = r.kind === 'host' ? this.adoptHost(r.game).session : r.session;
       if (r.kind === 'guest') this.adoptGuest(r.session, r.hub);
       buzz(40);
-      toast(r.kind === 'host' ? 'Adversaire trouvé : la partie démarre avec tes réglages.' : `Partie trouvée : ${r.ad.name}.`, 'ok', 4000);
+      const more = session.seats - session.state.players.length; // Équipes : la partie jumelée attend encore des joueurs
+      toast(r.kind === 'host' ? (more > 0 ? `Adversaire trouvé : en attente de ${more > 1 ? `${more} joueurs` : 'un joueur'} de plus.` : 'Adversaire trouvé : la partie démarre avec tes réglages.') : `Partie trouvée : ${r.ad.name}.`, 'ok', 4000);
       this.ui = defaultUi();
       this.enterOnlineGame(session);
     };
@@ -722,7 +724,19 @@ export class App {
       case 'eliminated':
         if (!isViewer) return;
         buzz(60);
-        toast(e.player === s.state.me ? 'Toutes tes pièces sont coulées : tu es éliminé. Tu peux suivre la fin de la partie.' : `${s.nameOf(e.player)} est éliminé !`, e.player === s.state.me ? 'warn' : 'ok', 5000);
+        {
+          const last = s.state.log[s.state.log.length - 1];
+          const admiral = last?.result.kind === 'claim' && last.result.admiral === true; // mode Amiral : son vaisseau amiral vient de couler
+          const mine = e.player === s.state.me;
+          const text = mine
+            ? admiral
+              ? 'Ton vaisseau amiral est coulé : tu es éliminé. Tu peux suivre la fin de la partie.'
+              : 'Toutes tes pièces sont coulées : tu es éliminé. Tu peux suivre la fin de la partie.'
+            : admiral
+              ? `Amiral coulé : ${s.nameOf(e.player)} est éliminé !`
+              : `${s.nameOf(e.player)} est éliminé !`;
+          toast(text, mine || s.isTeammate(e.player) ? 'warn' : 'ok', 5000);
+        }
         break;
       case 'emote':
         // Réactions : en ligne seulement, et seulement si je ne les ai pas masquées.
@@ -1113,7 +1127,8 @@ export class App {
     }
     // L'hôte (joueur 0) impose les réglages des sorts.
     // Avec désavantage : le gagnant joue avec des pièces en moins, tirées par l'hôte (voir game/handicap.ts).
-    if (!host.startNewGame(undefined, spellConfig(), lobby && ctx.mode === 'online', turnLimit(), resolveMode(gameModeSetting(), ctx.mode), handicap) && handicap) {
+    // Le mode des Réglages, s'il va avec les joueurs de la partie (Équipes : 4 en ligne), sinon Standard.
+    if (!host.startNewGame(undefined, spellConfig(), lobby && ctx.mode === 'online', turnLimit(), resolveMode(gameModeSetting(), ctx.mode, host.playerCount), handicap) && handicap) {
       toast('Revanche avec désavantage impossible pour le moment.', 'warn');
       return;
     }
@@ -1176,6 +1191,7 @@ export function describeTurn(e: TurnEntry, session?: PlayerSession): string {
       const piece = `${COLORS[c.color]?.name ?? c.color} ${session?.catalog?.shapes[c.shape]?.name ?? c.shape}`;
       return `bouclier touché sur la pièce ${piece} ; le tour ${RULES.correctClaimPassesTurn ? 'passe' : 'reste à l’auteur'}.`;
     }
+    if (e.result.admiral) return 'déclaration juste, vaisseau amiral coulé : éliminé !'; // mode Amiral
     if (e.result.eliminated) return 'déclaration juste, dernière pièce coulée : éliminé !';
     return RULES.correctClaimPassesTurn ? 'déclaration juste, pièce coulée ; le tour passe.' : 'déclaration juste, pièce coulée ; il rejoue.';
   }

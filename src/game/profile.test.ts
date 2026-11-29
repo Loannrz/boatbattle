@@ -163,9 +163,11 @@ describe('succès', () => {
       sum({ won: true, gm: 'ammo' }),
     ];
     const by = Object.fromEntries(evaluate(facts(g)).map((s) => [s.def.id, s]));
-    for (const id of ['first-win', 'clean-win', 'fog-win', 'armored', 'ghost', 'last-piece', 'bot-win', 'win-3p', 'win-4p', 'streak-3', 'all-modes']) expect(by[id].unlocked, id).toBe(true);
+    for (const id of ['first-win', 'clean-win', 'fog-win', 'armored', 'ghost', 'last-piece', 'bot-win', 'win-3p', 'win-4p', 'streak-3']) expect(by[id].unlocked, id).toBe(true);
     expect(by['streak-5'].unlocked).toBe(false);
+    // 5 modes gagnés sur les 9 : « Touche-à-tout » demande aussi Blitz, Chasse aux points, Amiral et Équipes
     expect(by['all-modes'].progress).toBe(5);
+    expect(by['all-modes'].unlocked).toBe(false);
     expect(by['spells-10'].unlocked).toBe(false);
   });
 

@@ -11,9 +11,10 @@
 
 import { DEFAULT_GRID_SIZE } from './geometry';
 import { SPELLS } from './spells';
-import { MAX_PLAYERS, PLAYER_INDICES, alivePlayersAt, eliminatedAt, type PlayerIndex } from './turns';
+import { MAX_PLAYERS, PLAYER_INDICES, alivePlayersAt, eliminatedAt, teamOf, turnsTakenAt, type OrderOpts, type PlayerIndex } from './turns';
 
-export type GameModeId = 'standard' | 'fog' | 'race3' | 'rain' | 'ammo';
+
+export type GameModeId = 'standard' | 'fog' | 'race3' | 'rain' | 'ammo' | 'blitz' | 'points' | 'admiral' | 'teams';
 
 /** Où l'on joue : plusieurs téléphones, un seul téléphone passé de main en main, contre le robot. */
 export type PlayContext = 'online' | 'local' | 'bot';
@@ -26,7 +27,21 @@ export const MODE_PARAMS = {
   rainEvery: 3,
   /** Munitions limitées : tirs laser disponibles pour toute la partie, sur une grille de 10 × 10 (voir ammoFor). */
   ammo: 15,
+  /** Blitz : chrono imposé par tour (secondes), quel que soit le réglage de l'hôte. */
+  blitzClock: 15,
+  /** Blitz : sorts tirés au hasard pour chaque joueur au début de la partie. */
+  blitzSpells: 2,
+  /** Blitz : pièces à couler pour gagner. */
+  blitzTarget: 2,
+  /** Chasse aux points : tours joués par chaque joueur. */
+  pointsTurns: 10,
 } as const;
+
+/** Équipes 2 contre 2 : noms des deux équipes (places 1 et 3, puis places 2 et 4). Les couleurs sont dans l'interface (modeView.ts). */
+export const TEAMS: readonly { name: string; short: string }[] = [
+  { name: 'Équipe Corail', short: 'Corail' },
+  { name: 'Équipe Lagon', short: 'Lagon' },
+];
 
 /**
  * Munitions limitées : tirs pour une grille de `size` × `size`, proportionnels au côté de la
@@ -55,7 +70,7 @@ export interface GameModeDef {
   unavailable: Partial<Record<PlayContext, string>>;
 }
 
-const { raceTarget, rainEvery, ammo } = MODE_PARAMS;
+const { raceTarget, rainEvery, ammo, blitzClock, blitzSpells, blitzTarget, pointsTurns } = MODE_PARAMS;
 
 export const MODES: readonly GameModeDef[] = [
   {
@@ -159,6 +174,85 @@ export const MODES: readonly GameModeDef[] = [
     contexts: { online: true, local: true, bot: true },
     unavailable: {},
   },
+  {
+    id: 'blitz',
+    name: 'Blitz',
+    summary: `${blitzClock} s par tour, ${blitzSpells} sorts au départ : le premier qui coule ${blitzTarget} pièces gagne.`,
+    goal: `Être le premier à couler ${blitzTarget} pièces adverses, sur n’importe quelles grilles, avec ${blitzClock} secondes par tour.`,
+    rules: [
+      `Chrono imposé : ${blitzClock} secondes par tour, quel que soit le réglage de l’hôte. Temps écoulé : le tour passe.`,
+      `Les sorts sont activés d’office. Chacun commence avec ${blitzSpells} sorts tirés au hasard parmi ceux que l’hôte a activés, puis en gagne selon les Réglages.`,
+      `Chaque déclaration juste compte une pièce coulée pour son auteur. À la ${blitzTarget}e, il gagne tout de suite.`,
+      'Les éliminations restent possibles : le dernier à flot gagne aussi.',
+      'Un bouclier brisé (pièce blindée) ne compte pas. Une pièce ressuscitée ne retire pas le point.',
+    ],
+    sees: ['Comme en Standard.', 'Le score (pièces coulées) de chacun est affiché en haut de l’écran.', 'Tes sorts de départ restent secrets, comme ta réserve.'],
+    minPlayers: 2,
+    maxPlayers: 4,
+    contexts: { online: true, local: true, bot: true },
+    unavailable: {},
+  },
+  {
+    id: 'points',
+    name: 'Chasse aux points',
+    summary: `${pointsTurns} tours chacun. Une pièce coulée rapporte autant de points que de cases.`,
+    goal: `Marquer le plus de points en ${pointsTurns} tours. Une pièce coulée rapporte à son auteur un point par case.`,
+    rules: [
+      'Une pièce coulée rapporte à celui qui l’a déclarée un point par case de sa forme. Une demi-case miroir compte pour une case.',
+      'Toutes les pièces comptent pareil : une pièce fantôme vaut ses cases ; une pièce blindée ne rapporte rien quand son bouclier se brise, et ses cases quand elle coule.',
+      `Chacun joue exactement ${pointsTurns} tours. Un tir, une déclaration, un sort qui prend le tour et un temps écoulé comptent pour un tour. Gel, Tir de face, Assurance et Écho ne comptent pas, comme une déclaration fausse couverte par une Assurance.`,
+      'Un Gel ou un Saut retarde ton tour sans le supprimer : la partie dure jusqu’à ce que chacun ait joué tous ses tours.',
+      'La partie s’arrête plus tôt s’il ne reste qu’un joueur à flot. Être le dernier à flot ne fait pas gagner : seuls les points comptent.',
+      'Le plus de points gagne. À égalité, celui qui a perdu le moins de points, puis la plus petite place.',
+      'Une pièce ressuscitée ne retire pas les points de celui qui l’avait coulée. Coulée de nouveau, elle rapporte de nouveau.',
+    ],
+    sees: ['Comme en Standard.', 'Les points et les tours restants de chacun sont affichés en haut de l’écran.'],
+    minPlayers: 2,
+    maxPlayers: 4,
+    contexts: { online: true, local: true, bot: true },
+    unavailable: {},
+  },
+  {
+    id: 'admiral',
+    name: 'Amiral',
+    summary: 'Chacun désigne en secret son vaisseau amiral. Coule-le : son joueur est éliminé.',
+    goal: 'Être le dernier à flot, en coulant le vaisseau amiral de chaque adversaire.',
+    rules: [
+      'Au placement, chacun désigne en secret une de ses pièces comme vaisseau amiral. Le robot le choisit au hasard.',
+      'Couler l’amiral d’un adversaire l’élimine tout de suite. Ses autres pièces restent sur la grille, mais ne comptent plus.',
+      'Tes autres pièces peuvent toutes couler : tant que ton amiral flotte, tu restes en jeu.',
+      'La déclaration qui coule un amiral l’annonce à tous : « amiral coulé ».',
+      'L’amiral reste l’amiral après une Tempête, un Déménagement ou un Pivot. Une pièce ajoutée par Renfort ne l’est jamais. Un amiral blindé doit être déclaré deux fois, comme toute pièce blindée.',
+      'Résurrection ne le ramène pas : son joueur est déjà éliminé.',
+    ],
+    sees: ['Comme en Standard.', 'Ton amiral n’est connu que de toi, jusqu’à ce qu’il coule.', 'Rien ne le prouve aux autres : comme pour tous les coups, ton téléphone calcule lui-même ce qui vise ta grille.'],
+    minPlayers: 2,
+    maxPlayers: 4,
+    contexts: { online: true, local: true, bot: true },
+    unavailable: {},
+  },
+  {
+    id: 'teams',
+    name: 'Équipes 2 contre 2',
+    summary: `${TEAMS[0].short} (places 1 et 3) contre ${TEAMS[1].short} (places 2 et 4). Une équipe perd quand ses deux joueurs sont éliminés.`,
+    goal: 'Éliminer les deux joueurs de l’équipe adverse.',
+    rules: [
+      `Les places 1 et 3 forment l’${TEAMS[0].name}, les places 2 et 4 l’${TEAMS[1].name}. Les tours alternent donc entre les équipes.`,
+      'Tu ne peux viser ton coéquipier ni par un tir, ni par une déclaration, ni par un sort sur un adversaire.',
+      'Diversion ne peut pas t’obliger à viser ton coéquipier : dans ce cas, elle ne t’oblige à rien. Relais, Saut, Inversion et les autres sorts d’ordre des tours restent permis.',
+      'Silence général ne touche que l’équipe adverse.',
+      'Une équipe perd quand ses deux joueurs sont éliminés. Les deux joueurs de l’autre équipe gagnent ensemble, même si l’un d’eux est éliminé.',
+      'Pas de revanche avec désavantage : le désavantage vise un seul gagnant.',
+    ],
+    sees: ['Comme en Standard : tirs et déclarations sont vus de tous, ton coéquipier compris.', 'Ta grille et tes sorts restent secrets, même pour ton coéquipier.', 'Les noms et les couleurs des équipes sont affichés au salon, en jeu et à la fin.'],
+    minPlayers: 4,
+    maxPlayers: 4,
+    contexts: { online: true, local: false, bot: false },
+    unavailable: {
+      local: 'Il faut quatre joueurs, et un seul téléphone se joue à deux. Le jeu repasse en Standard.',
+      bot: 'Il faut quatre joueurs, et la partie contre le robot se joue à deux. Le jeu repasse en Standard.',
+    },
+  },
 ];
 
 export const DEFAULT_MODE: GameModeId = 'standard';
@@ -192,14 +286,47 @@ export function resolveMode(id: GameModeId, context: PlayContext, players = 2): 
   return modeAllowed(id, context, players) ? id : DEFAULT_MODE;
 }
 
+/** Nombre de joueurs `wanted` ramené dans les bornes du mode (Équipes : toujours 4). */
+export function modeSeats(id: GameModeId, wanted: number): number {
+  const d = modeDef(id);
+  return Math.max(d.minPlayers, Math.min(d.maxPlayers, wanted));
+}
+
+// ---------- règles imposées par le mode ----------
+
+/** Chrono par tour réellement appliqué (secondes, 0 = aucun) : Blitz impose le sien, sinon le réglage de l'hôte. */
+export function turnLimitFor(id: GameModeId, limit: number): number {
+  return id === 'blitz' ? MODE_PARAMS.blitzClock : limit;
+}
+
+/** Le mode active-t-il les sorts d'office (Pluie de sorts, Blitz) ? */
+export function modeForcesSpells(id: GameModeId): boolean {
+  return id === 'rain' || id === 'blitz';
+}
+
+/** Pièces à couler pour gagner tout de suite (0 = aucune course). */
+export function raceTargetFor(id: GameModeId): number {
+  return id === 'race3' ? MODE_PARAMS.raceTarget : id === 'blitz' ? MODE_PARAMS.blitzTarget : 0;
+}
+
+/** Options de l'ordre des tours pour ce mode (voir turns.ts). */
+export function orderOptsFor(id: GameModeId): OrderOpts {
+  return id === 'points' ? { quota: MODE_PARAMS.pointsTurns } : id === 'teams' ? { teams: true } : {};
+}
+
+/** Équipes 2 contre 2 : `a` et `b` sont-ils coéquipiers (deux joueurs différents de la même équipe) ? Toujours faux dans les autres modes. */
+export function sameTeam(id: GameModeId, a: number, b: number): boolean {
+  return id === 'teams' && a !== b && teamOf(a) === teamOf(b);
+}
+
 // ---------- calculs sur le journal ----------
 
 /** Ce que les règles de mode lisent dans un tour (compatible avec PublicTurn et TurnEntry). */
 export interface ModeTurn {
   by: PlayerIndex;
   target: PlayerIndex;
-  action: { kind: string; spell?: string; opt?: string; edges?: unknown[] };
-  result: { kind: string; ok?: boolean; eliminated?: boolean; shield?: boolean; countered?: boolean; reflected?: boolean };
+  action: { kind: string; spell?: string; opt?: string; edges?: unknown[]; claim?: { cells: readonly unknown[] } };
+  result: { kind: string; spell?: string; ok?: boolean; eliminated?: boolean; shield?: boolean; countered?: boolean; reflected?: boolean; admiral?: boolean };
 }
 
 /**
@@ -253,11 +380,46 @@ export function lostBy(log: readonly ModeTurn[], p: PlayerIndex): number {
   return n;
 }
 
-export type EndReason = 'last' | 'race' | 'ammo';
+/** Déclaration juste qui coule une pièce (un bouclier brisé ne coule rien). */
+const isSink = (e: ModeTurn): boolean => e.action.kind === 'claim' && e.result.kind === 'claim' && e.result.ok === true && !e.result.shield;
+
+/**
+ * Chasse aux points : points d'une pièce coulée = nombre de parts de la forme déclarée (une case pleine ou
+ * une demi-case miroir valent chacune 1). Une déclaration juste porte exactement les parts de la pièce,
+ * une par case (claim.ts) : le calcul se fait sur le journal public seul, de la même façon partout.
+ */
+export function sinkPoints(e: ModeTurn): number {
+  return isSink(e) && Array.isArray(e.action.claim?.cells) ? e.action.claim!.cells.length : 0;
+}
+
+/** Points marqués par `p` (pièces qu'il a coulées). */
+export function pointsOf(log: readonly ModeTurn[], p: PlayerIndex): number {
+  let n = 0;
+  for (const e of log) if (e.by === p && e.target !== p) n += sinkPoints(e);
+  return n;
+}
+
+/** Points perdus par `p` (ses pièces coulées par les autres). */
+export function pointsLostBy(log: readonly ModeTurn[], p: PlayerIndex): number {
+  let n = 0;
+  for (const e of log) if (e.target === p && e.by !== p) n += sinkPoints(e);
+  return n;
+}
+
+/** Chasse aux points : tours qu'il reste à jouer à `p` (0 = il a fini ; null hors de ce mode). */
+export function turnsLeftOf(id: GameModeId, log: readonly ModeTurn[], p: PlayerIndex): number | null {
+  if (id !== 'points') return null;
+  return Math.max(0, MODE_PARAMS.pointsTurns - turnsTakenAt(log as never)[p]);
+}
+
+export type EndReason = 'last' | 'race' | 'ammo' | 'points' | 'team';
 export interface Outcome {
   over: boolean;
+  /** Le gagnant ; en Équipes, un représentant de l'équipe gagnante (le premier encore à flot). */
   winner: PlayerIndex | null;
   reason: EndReason | null;
+  /** Équipes 2 contre 2 : équipe gagnante (absent dans les autres modes). */
+  team?: 0 | 1;
 }
 
 /** Les munitions sont épuisées pour tout le monde : chaque joueur en jeu est à 0 et son dernier tour est un passage. */
@@ -274,21 +436,57 @@ function scoreOrder(log: readonly ModeTurn[], players: PlayerIndex[]): PlayerInd
   return [...players].sort((a, b) => sunkBy(log, b) - sunkBy(log, a) || lostBy(log, a) - lostBy(log, b) || a - b);
 }
 
-/** La partie est-elle finie, et qui gagne ? (le dernier à flot gagne dans tous les modes) `size` : côté de la grille (munitions). */
+/** Chasse aux points : le plus de points, puis le moins de points perdus, puis la plus petite place. */
+function pointsOrder(log: readonly ModeTurn[], players: PlayerIndex[]): PlayerIndex[] {
+  return [...players].sort((a, b) => pointsOf(log, b) - pointsOf(log, a) || pointsLostBy(log, a) - pointsLostBy(log, b) || a - b);
+}
+
+/** La partie est-elle finie, et qui gagne ? (le dernier à flot gagne dans tous les modes, sauf la Chasse aux points) `size` : côté de la grille (munitions). */
 export function outcomeOf(mode: GameModeId, log: readonly ModeTurn[], players: number, size: number = DEFAULT_GRID_SIZE): Outcome {
-  if (mode === 'race3') {
+  const target = raceTargetFor(mode);
+  if (target > 0) {
     const score = [0, 0, 0, 0];
     for (const e of log) {
-      if (e.action.kind === 'claim' && e.result.kind === 'claim' && e.result.ok && !e.result.shield && e.by < MAX_PLAYERS) {
+      if (isSink(e) && e.by < MAX_PLAYERS) {
         score[e.by]++;
-        if (score[e.by] >= MODE_PARAMS.raceTarget) return { over: true, winner: e.by, reason: 'race' };
+        if (score[e.by] >= target) return { over: true, winner: e.by, reason: 'race' };
       }
     }
   }
   const alive = alivePlayersAt(log as never, log.length, players);
+  if (mode === 'points') {
+    // Tous les tours joués, ou un seul joueur à flot : les points décident (éliminés compris).
+    const taken = turnsTakenAt(log as never);
+    if (alive.length <= 1 || alive.every((p) => taken[p] >= MODE_PARAMS.pointsTurns)) {
+      return { over: true, winner: pointsOrder(log, PLAYER_INDICES.filter((i) => i < players))[0], reason: 'points' };
+    }
+    return { over: false, winner: null, reason: null };
+  }
+  if (mode === 'teams' && players === 4) {
+    const teams = new Set(alive.map(teamOf));
+    if (teams.size === 1) {
+      const team = teamOf(alive[0]);
+      return { over: true, winner: alive[0], reason: 'team', team };
+    }
+    return { over: false, winner: null, reason: null };
+  }
   if (alive.length === 1) return { over: true, winner: alive[0], reason: 'last' };
   if (mode === 'ammo' && ammoExhausted(log, alive, size)) return { over: true, winner: scoreOrder(log, alive)[0], reason: 'ammo' };
   return { over: false, winner: null, reason: null };
+}
+
+/** `p` a-t-il gagné cette partie ? (Équipes : les deux joueurs de l'équipe gagnante) */
+export function isWinnerIn(out: Outcome, p: PlayerIndex): boolean {
+  if (!out.over || out.winner === null) return false;
+  return out.team !== undefined ? teamOf(p) === out.team : out.winner === p;
+}
+
+/**
+ * Même question pour une partie enregistrée (historique, carrière) : `winner` est le gagnant enregistré,
+ * le représentant de l'équipe en Équipes 2 contre 2.
+ */
+export function wonGame(mode: GameModeId, winner: PlayerIndex, p: PlayerIndex, players: number): boolean {
+  return winner === p || (mode === 'teams' && players === 4 && teamOf(winner) === teamOf(p));
 }
 
 /** Classement final ou provisoire (le gagnant en premier si la partie est finie). */
@@ -299,9 +497,16 @@ export function rankingOf(mode: GameModeId, log: readonly ModeTurn[], players: n
     const key = (i: PlayerIndex) => eliminatedAt(log as never, i) ?? Infinity;
     return [...all].sort((a, b) => key(b) - key(a) || a - b);
   };
+  if (mode === 'points') return pointsOrder(log, all); // partie finie ou non : par points
   if (out.reason === 'race' || out.reason === 'ammo') {
     const order = scoreOrder(log, all);
     return out.winner === null ? order : [out.winner, ...order.filter((i) => i !== out.winner)];
+  }
+  if (out.reason === 'team' && out.team !== undefined) {
+    // L'équipe gagnante d'abord (le représentant en tête), puis l'autre, chacune par ordre d'élimination
+    const order = byElimination();
+    const win = order.filter((i) => teamOf(i) === out.team);
+    return [out.winner!, ...win.filter((i) => i !== out.winner), ...order.filter((i) => teamOf(i) !== out.team)];
   }
   return byElimination();
 }

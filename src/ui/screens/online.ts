@@ -29,6 +29,8 @@ import { saveTurnLimit, turnLimit } from '../storage';
 import type { App, GameCtx } from '../app';
 import { offlineBanner, topBar } from './game';
 import { gridSizeLabel, setSummary } from './settings';
+import { teamOf, turnLimitFor } from '../../engine'; // modes Blitz (chrono imposé) et Équipes (couleurs des places)
+import { teamTag } from '../modeView';
 
 export interface CreateForm {
   gameName: string;
@@ -189,7 +191,9 @@ export function renderCreate(app: App, defaultName: string, prefill?: { seats: n
     const current = gameModeSetting();
     modeSelect.replaceChildren(...MODES.filter((m) => modeAllowed(m.id, 'online', seats)).map((m) => h('option', { value: m.id, selected: m.id === current }, m.name)));
     const shown = (modeSelect.value || 'standard') as GameModeId;
-    modeInfo.textContent = modeDef(shown).summary;
+    const wanted = modeDef(current);
+    // Mode des Réglages impossible avec ce nombre de joueurs (Équipes : 4) : on le dit au lieu de le cacher
+    modeInfo.textContent = shown === current ? modeDef(shown).summary : `${modeDef(shown).summary} ${wanted.name} se joue à ${wanted.minPlayers === wanted.maxPlayers ? wanted.minPlayers : `${wanted.minPlayers} à ${wanted.maxPlayers}`} joueurs.`;
   };
   setSelect.addEventListener('change', () => {
     setActiveSet(setSelect.value);
@@ -301,7 +305,7 @@ function adSheet(ad: GameAd): HTMLElement {
       ['Grille', `${ad.grid} × ${ad.grid}`],
       ['Jeu de pièces', `${ad.set.name} (${plural(ad.set.pieces, 'pièce', 'pièces')}, ${plural(ad.set.cells, 'case', 'cases')})`],
       ['Sorts', spellsLabel(ad.spells)],
-      ['Chrono', limitLabel(ad.limit)],
+      ['Chrono', limitLabel(turnLimitFor(ad.mode, ad.limit))],
     ]),
     h('p', { class: 'muted small' }, free > 0 ? 'En rejoignant, tu acceptes ce jeu de pièces et ces réglages.' : 'Cette partie est complète.'),
   );
@@ -356,7 +360,7 @@ export function renderBrowse(app: App): { el: HTMLElement; dispose: () => void }
           { class: 'ad-main' },
           h('strong', null, ad.name),
           h('small', null, `${ad.players[0].name} · ${ad.players.length}/${ad.seats} joueurs · ${plural(free, 'place libre', 'places libres')}`),
-          h('span', { class: 'ad-tags' }, h('span', { class: 'tag tag-mode' }, modeLabel(ad.mode)), h('span', { class: 'tag tag-muted' }, `${ad.grid}×${ad.grid}`), ad.spells > 0 ? h('span', { class: 'tag tag-muted' }, 'sorts') : null, ad.limit ? h('span', { class: 'tag tag-muted' }, `chrono ${turnLimitLabel(ad.limit)}`) : null),
+          h('span', { class: 'ad-tags' }, h('span', { class: 'tag tag-mode' }, modeLabel(ad.mode)), h('span', { class: 'tag tag-muted' }, `${ad.grid}×${ad.grid}`), ad.spells > 0 ? h('span', { class: 'tag tag-muted' }, 'sorts') : null, turnLimitFor(ad.mode, ad.limit) ? h('span', { class: 'tag tag-muted' }, `chrono ${turnLimitLabel(turnLimitFor(ad.mode, ad.limit))}`) : null),
         ),
         h('span', { class: 'ad-wait' }, icon(ICONS.clock), h('span', null, waitLabel(ad.since, now))),
       ),
@@ -598,7 +602,8 @@ export function renderOnlineLobby(app: App, ctx: GameCtx, session: PlayerSession
   const online = present.filter((i) => session.isOnline(i) || i === st.me).length;
   const set = st.pieceSet ?? st.proposedSet;
   const counting = session.countdownEnd !== null;
-  const canLaunch = host && st.players.length >= 2 && session.opponents.every((i) => session.isOnline(i));
+  const canLaunch = host && st.players.length >= 2 && session.opponents.every((i) => session.isOnline(i)) && !session.launchBlocked; // Équipes : 4 joueurs exactement
+  const teamOfSeat = (k: number) => (st.gameMode === 'teams' ? teamTag(teamOf(k), true) : null);
   const code = st.room && !st.room.pub ? st.room.key.slice(1) : null;
   const title = st.room?.name || 'Salon';
 
@@ -608,7 +613,7 @@ export function renderOnlineLobby(app: App, ctx: GameCtx, session: PlayerSession
   for (let k = 0; k < seats; k++) {
     const i = k as PlayerIndex;
     if (k >= st.players.length) {
-      seatEls.push(h('li', { class: 'seat is-free' }, h('span', { class: 'seat-empty', 'aria-hidden': 'true' }), h('span', { class: 'seat-name muted' }, 'Place libre')));
+      seatEls.push(h('li', { class: 'seat is-free' }, h('span', { class: 'seat-empty', 'aria-hidden': 'true' }), h('span', { class: 'seat-name muted' }, 'Place libre'), teamOfSeat(k)));
       continue;
     }
     const prof = session.profileOf(i);
@@ -624,6 +629,7 @@ export function renderOnlineLobby(app: App, ctx: GameCtx, session: PlayerSession
         avatarBox(prof?.avatar ?? null, 64, 'av-live'),
         h('span', { class: 'seat-name' }, i === st.me ? `${name} (toi)` : name),
         h('span', { class: 'seat-sub muted small' }, i === 0 ? 'hôte' : on ? `niveau ${prof?.level ?? 1}` : 'hors ligne'),
+        teamOfSeat(k),
         host && i !== 0 && !counting
           ? h(
               'button',
@@ -654,7 +660,7 @@ export function renderOnlineLobby(app: App, ctx: GameCtx, session: PlayerSession
         ? code
           ? 'Donne ce code à tes amis. La partie démarre toute seule quand elle est complète.'
           : 'Ta partie est dans la liste. Elle démarre toute seule quand elle est complète.'
-        : 'Lance la partie quand tu veux (2 joueurs au moins).'
+        : (session.launchBlocked ?? 'Lance la partie quand tu veux (2 joueurs au moins).')
     : `La partie démarre toute seule quand elle est complète, ou quand ${session.nameOf(0)} la lance.`;
 
   return h(
@@ -690,7 +696,7 @@ export function renderOnlineLobby(app: App, ctx: GameCtx, session: PlayerSession
           ['Grille', set ? `${gridSizeOf(set)} × ${gridSizeOf(set)}` : '…'],
           ['Jeu de pièces', set ? `${set.name} (${plural(setStats(set).pieces, 'pièce', 'pièces')}, ${plural(setStats(set).cells, 'case', 'cases')})` : '…'],
           ['Sorts', spellsLabel(st.spellCfg.enabled ? st.spellCfg.pool.length : 0)],
-          ['Chrono', limitLabel(st.turnLimit ?? 0)],
+          ['Chrono', limitLabel(session.turnLimit)],
         ]),
         host && st.players.length === 1 ? h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => app.editPublication() }, icon(ICONS.settings), 'Modifier les réglages') : null,
         host && st.players.length > 1 ? h('p', { class: 'muted small' }, 'Les réglages ne changent plus dès qu’un joueur a rejoint.') : null,
@@ -708,7 +714,7 @@ export function renderOnlineLobby(app: App, ctx: GameCtx, session: PlayerSession
               type: 'button',
               disabled: !canLaunch || counting,
               onclick: () => {
-                if (!room?.launchNow()) toast('Il faut au moins 2 joueurs, tous connectés.', 'warn');
+                if (!room?.launchNow()) toast(session.launchBlocked ?? 'Il faut au moins 2 joueurs, tous connectés.', 'warn');
               },
             },
             icon(ICONS.play),

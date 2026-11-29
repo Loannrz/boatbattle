@@ -11,7 +11,7 @@
  * qu'on se passe de main en main (comme l'écran Mes parties, qui n'y parle ni de victoire ni de défaite).
  */
 
-import { DEFAULT_MODE, MAX_GRID_SIZE, MIN_GRID_SIZE, MODE_IDS, gridSizeOf, isPass, lasersIn, parseMode, type GameModeId, type PieceSet } from '../engine';
+import { DEFAULT_MODE, MAX_GRID_SIZE, MIN_GRID_SIZE, MODE_IDS, gridSizeOf, isPass, lasersIn, parseMode, wonGame, type GameModeId, type PieceSet } from '../engine';
 import { finalRanking, fogActive, loadHistory, replaySession, type HistGame } from './history';
 import type { KeyValueStore } from './session';
 import { gameXp } from './xp';
@@ -164,7 +164,7 @@ export function summarizeGame(g: HistGame, set: PieceSet): GameSummary | null {
     ctx: g.mode === 'bot' ? 'bot' : 'online',
     n: g.names.length,
     gm: effectiveMode(g),
-    won: g.win === me,
+    won: wonGame(effectiveMode(g), g.win, me, g.names.length), // Équipes : les deux joueurs de l'équipe gagnante
     rank: rankOf(me),
     ok,
     bad,
@@ -342,6 +342,9 @@ export const TALLY_KEYS: readonly string[] = [
 ];
 const TALLY_SET = new Set(TALLY_KEYS);
 
+/** Modes exclus des succès de rapidité (peu de tirs, peu de tours). */
+const QUICK_MODES: readonly GameModeId[] = ['ammo', 'race3', 'blitz', 'points', 'admiral'];
+
 /** Ce qu'une partie ajoute à chaque compteur (les champs absents d'un ancien résumé ne comptent jamais). */
 export function gameTallies(g: GameSummary): Record<string, number> {
   const t: Record<string, number> = {};
@@ -352,7 +355,9 @@ export function gameTallies(g: GameSummary): Record<string, number> {
   const clean = g.bad === 0 && g.ok >= 1;
   // Un jeu d'une ou deux pièces (robot compris) ne doit pas tout débloquer : champ absent = jeu inconnu = ne compte pas.
   const big = g.pc !== undefined && g.pc >= MIN_PIECES;
-  const timed = big && g.gm !== 'ammo' && g.gm !== 'race3'; // rapidité : sans Munitions limitées ni Course aux 3
+  // Rapidité : sans les modes qui finissent tôt par construction (Munitions limitées, Course aux 3, Blitz : 2 pièces,
+  // Amiral : une déclaration peut suffire) ni la Chasse aux points (toujours le même nombre de tours).
+  const timed = big && !QUICK_MODES.includes(g.gm);
   if (!w) put('loss');
   if (w) put(`w_${g.gm}`);
   if (w && g.gm === 'fog' && clean && big) put('fogclean');
