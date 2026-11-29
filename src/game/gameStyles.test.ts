@@ -11,6 +11,7 @@ import {
   MAX_STYLE_NAME,
   activeStyle,
   applyStyle,
+  captureActiveStyle,
   cleanName,
   cleanStyle,
   createStyle,
@@ -245,6 +246,38 @@ describe('application', () => {
     const s = fakeStore();
     applyStyle(s, loadStyles(s).styles[3]);
     for (const k of [LEGACY_KEYS.mode, LEGACY_KEYS.spells, LEGACY_KEYS.turnLimit, LEGACY_KEYS.set, LEGACY_KEYS.seats]) expect(s.getItem(k), k).not.toBeNull();
+  });
+});
+
+describe('réglages changés à la création d’une partie', () => {
+  it('sont recopiés dans le style actif, et seulement dans lui', () => {
+    const st = fakeStore();
+    const before = loadStyles(st);
+    const active = activeStyle(before);
+    const other = before.styles.find((x) => x.id !== active.id)!;
+    st.setItem(LEGACY_KEYS.mode, 'race3');
+    st.setItem(LEGACY_KEYS.turnLimit, '60');
+    st.setItem(LEGACY_KEYS.seats, '3');
+    const after = captureActiveStyle(st);
+    const a = after.styles.find((x) => x.id === active.id)!;
+    expect(a.mode).toBe('race3');
+    expect(a.turnLimit).toBe(60);
+    expect(a.seats).toBe(3);
+    expect(a.name).toBe(active.name);
+    expect(after.styles.find((x) => x.id === other.id)).toEqual(other);
+    // et le style relu redonne les mêmes clés
+    expect(st.getItem(LEGACY_KEYS.mode)).toBe('race3');
+    expect(loadStyles(st).activeId).toBe(active.id);
+  });
+
+  it('nettoie une valeur abîmée au lieu de la recopier', () => {
+    const st = fakeStore();
+    loadStyles(st);
+    st.setItem(LEGACY_KEYS.mode, 'mode-inconnu');
+    st.setItem(LEGACY_KEYS.turnLimit, '-5');
+    const a = activeStyle(captureActiveStyle(st));
+    expect(MODES.some((m) => m.id === a.mode)).toBe(true);
+    expect(a.turnLimit).toBeGreaterThanOrEqual(0);
   });
 });
 

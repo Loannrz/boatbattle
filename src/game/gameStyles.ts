@@ -268,6 +268,17 @@ export function updateStyle(store: KeyValueStore, id: string, patch: Partial<Omi
   return commit(store, { ...state, styles }, id === state.activeId);
 }
 
+/**
+ * Recopie dans le style actif les réglages changés ailleurs (écran « Créer une partie » : jeu, mode, sorts,
+ * chrono, joueurs). Le style actif et ce qui sert réellement aux parties restent ainsi toujours alignés.
+ */
+export function captureActiveStyle(store: KeyValueStore, env: StyleEnv = storeEnv(store)): StylesState {
+  const state = loadStyles(store, env);
+  const cur = activeStyle(state);
+  const now = styleFromLegacy(store, env, cur.name);
+  return updateStyle(store, cur.id, { mode: now.mode, spells: now.spells, setId: now.setId, turnLimit: now.turnLimit, seats: now.seats }, env);
+}
+
 /** Copie un style juste après l'original (« X (copie) », 24 caractères au plus). Elle n'est pas activée. */
 export function duplicateStyle(store: KeyValueStore, id: string, env?: StyleEnv): { state: StylesState; created: GameStyle | null } {
   const state = loadStyles(store, env);

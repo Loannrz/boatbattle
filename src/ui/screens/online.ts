@@ -24,7 +24,7 @@ import { framedAvatarSvg } from '../cosmeticsSvg';
 import { buzz, confirmBox, h, icon, modal, toast } from '../dom';
 import { ICONS, icon3d, type Icon3dName } from '../icons';
 import { activeSet, activeSetId, allSets, gameModeSetting, isBuiltinSet, saveGameMode, saveSpellConfig, setActiveSet, setErrors, spellConfig } from '../library';
-import { activeStyle, loadStyles, useStyle } from '../../game/gameStyles';
+import { activeStyle, captureActiveStyle, loadStyles, useStyle } from '../../game/gameStyles';
 import { LOCAL_TRIAL_TEXT, publicSetting, savePublic, saveSeats, seatsSetting } from '../onlineCtl';
 import { saveTurnLimit, store, turnLimit } from '../storage';
 import type { App, GameCtx } from '../app';
@@ -194,16 +194,21 @@ export function renderCreate(app: App, defaultName: string, prefill?: { seats: n
   };
   setSelect.addEventListener('change', () => {
     setActiveSet(setSelect.value);
+    captureActiveStyle(store);
     paintSet();
   });
   modeSelect.addEventListener('change', () => {
     saveGameMode(modeSelect.value as GameModeId);
+    captureActiveStyle(store);
     paintModes();
   });
   paintSet();
   paintModes();
   const limitSelect = h('select', { class: 'input select', 'aria-label': 'Chrono par tour' }, ...TURN_LIMITS.map((t) => h('option', { value: t, selected: t === turnLimit() }, turnLimitLabel(t))));
-  limitSelect.addEventListener('change', () => saveTurnLimit(Number(limitSelect.value)));
+  limitSelect.addEventListener('change', () => {
+    saveTurnLimit(Number(limitSelect.value));
+    captureActiveStyle(store);
+  });
   const cfg = spellConfig();
   const spellsInfo = h('p', { class: 'muted small' }, '');
   const paintSpells = () => {
@@ -249,12 +254,14 @@ export function renderCreate(app: App, defaultName: string, prefill?: { seats: n
       { class: 'scroll' },
       trialBanner(app),
       h('label', { class: 'field' }, h('span', null, 'Style de partie'), styleSelect),
-      h('p', { class: 'muted small' }, 'Charge d’un coup le mode, les sorts, le jeu de pièces, le chrono et le nombre de joueurs. Tu peux encore les changer plus bas.'),
+      h('p', { class: 'muted small' }, 'Charge d’un coup le mode, les sorts, le jeu de pièces, le chrono et le nombre de joueurs. Ce que tu changes plus bas est enregistré dans ce style.'),
       h('label', { class: 'field', for: 'game-name' }, h('span', { class: 'field-row' }, h('span', null, 'Nom de la partie'), counter), nameInput),
       h('p', { class: 'muted small', id: 'game-name-help' }, 'Les autres joueurs le voient dans la liste.'),
       error,
       h('div', { class: 'field' }, h('span', null, 'Joueurs, toi compris'), choice('Nombre de joueurs', SEAT_CHOICES.map((n) => ({ value: n, label: String(n) })), seats, (n) => {
         seats = n;
+        saveSeats(n);
+        captureActiveStyle(store);
         paintModes();
       })),
       h('div', { class: 'field' }, h('span', null, 'Visibilité'), choice('Visibilité', [{ value: 'pub', label: 'Publique' }, { value: 'priv', label: 'Privée' }], pub ? 'pub' : 'priv', (v) => {
@@ -269,6 +276,7 @@ export function renderCreate(app: App, defaultName: string, prefill?: { seats: n
       modeInfo,
       h('div', { class: 'field' }, h('span', null, 'Sorts'), choice('Sorts', [{ value: 'off', label: 'Désactivés' }, { value: 'on', label: 'Activés' }], cfg.enabled ? 'on' : 'off', (v) => {
         saveSpellConfig({ ...spellConfig(), enabled: v === 'on' });
+        captureActiveStyle(store);
         paintSpells();
       })),
       spellsInfo,
