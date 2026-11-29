@@ -1179,3 +1179,8 @@ h3,
   line-height: 1.25;
   padding: 3px 10px;
 }
+
+/* Historique de l'onglet Tirer : coups plus anciens repliés */
+.history-older { margin-top: 8px; }
+.history-older > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; color: var(--muted); }
+.history-older[open] > summary { margin-bottom: 4px; }

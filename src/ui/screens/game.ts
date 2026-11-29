@@ -27,6 +27,7 @@ import {
   type Side,
 } from '../../engine';
 import type { GuessShape, NoteMark, PlayerSession, ShieldInfo, TurnEntry } from '../../game/session';
+import { myShotHistory } from '../historyFilter';
 import type { PlayerIndex } from '../../game/protocol';
 import { isReflected } from '../../game/protocol';
 import { createBoard, describePieces, edgeAt, type BoardPiece, type EdgeShade, type SinkFx } from '../boardView';
@@ -911,8 +912,21 @@ function shootTab(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
     );
   }
 
-  const hist = [...st.log].reverse();
-  parts.push(h('section', { class: 'history' }, h('h3', null, 'Historique'), hist.length === 0 ? h('p', { class: 'muted small' }, 'Aucun coup pour l’instant.') : historyList(hist, session, cat)));
+  // Historique court : seulement mes coups (sur la grille ouverte s'il y en a une). Les coups reçus sont dans « Mon plateau ».
+  const hist = myShotHistory(st.log, st.me, target);
+  const histTitle = multi && target !== null ? `Mes coups sur ${session.nameOf(target)}` : 'Mes coups';
+  parts.push(
+    h(
+      'section',
+      { class: 'history' },
+      h('h3', null, histTitle),
+      hist.recent.length === 0 ? h('p', { class: 'muted small' }, 'Aucun coup pour l’instant.') : historyList(hist.recent, session, cat),
+      hist.older.length
+        ? h('details', { class: 'history-older' }, h('summary', null, `Coups plus anciens (${hist.older.length})`), historyList(hist.older, session, cat))
+        : null,
+      session.gameMode !== 'fog' ? h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => app.setUi({ tab: 'board' }) }, icon(ICONS.eye), 'Coups reçus : voir Mon plateau') : null,
+    ),
+  );
   return h('div', { class: 'tab-content' }, ...parts);
 }
 
