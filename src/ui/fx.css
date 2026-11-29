@@ -1,0 +1,215 @@
+/* =====================================================================
+   Effets et animations : un bloc par option du registre `src/config/features.ts`.
+   L'attribut posé sur <html> par `src/ui/fx.ts` :
+     data-fx-<id>="off"     option éteinte, l'effet est coupé ;
+     data-fx-<id>="forced"  animation rallumée par le joueur alors que le système demande de réduire
+                            les animations (la coupure globale de styles.css est levée pour cet effet seul).
+   Mouvements : transform et opacity seulement. Aucune nouvelle variable de thème.
+   Les options traitées en JS (`fx('<id>')`) n'ont pas de bloc « off » ici : laser-draw (classe posée par
+   boardView), versus, reveal, claim-fail, sounds, vibration, screen-shake et confetti (voir fxRun.ts) ;
+   leur seul CSS est l'animation elle-même.
+   ===================================================================== */
+
+/* ---------- Animations ---------- */
+
+/* screen-transitions : écrans et blocs de l'accueil apparaissent sans glisser */
+:root[data-fx-screen-transitions='off'] .screen,
+:root[data-fx-screen-transitions='off'] .home > * {
+  animation: none !important;
+}
+
+/* laser-draw : le fil se dessine d'un trait (pathLength = 100, classe posée une seule fois par trajet) */
+.laser-draw {
+  stroke-dasharray: 100;
+  animation: fx-laser-draw 520ms cubic-bezier(0.3, 0.6, 0.4, 1) both;
+}
+@keyframes fx-laser-draw {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* sink-shards : éclats d'une pièce découverte (dessinés dans le groupe .reveal-fx par boardView) */
+.rv-shard {
+  fill: var(--water);
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: fx-shard 720ms cubic-bezier(0.2, 0.7, 0.4, 1) calc(var(--rv-t, 0ms) + 40ms) both;
+}
+@keyframes fx-shard {
+  0% {
+    transform: translate(0, 0) rotate(0) scale(0.4);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--dx), var(--dy)) rotate(var(--spin)) scale(0.9);
+    opacity: 0;
+  }
+}
+
+/* screen-shake : secousse courte et légère de l'écran de jeu */
+.fx-shake {
+  animation: fx-shake 380ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+@keyframes fx-shake {
+  10%,
+  90% {
+    transform: translate3d(-1px, 0, 0);
+  }
+  20%,
+  80% {
+    transform: translate3d(2px, 0, 0);
+  }
+  30%,
+  50%,
+  70% {
+    transform: translate3d(-3px, 0, 0);
+  }
+  40%,
+  60% {
+    transform: translate3d(3px, 0, 0);
+  }
+}
+
+/* confetti : pluie de pastilles colorées (variables du thème) */
+.fx-confetti {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  overflow: hidden;
+  pointer-events: none;
+}
+.fx-confetti-bit {
+  position: absolute;
+  top: -16px;
+  opacity: 0;
+  border-radius: 1px;
+  will-change: transform, opacity;
+  animation: fx-confetti-fall linear forwards;
+}
+.fx-confetti-bit.round {
+  border-radius: 50%;
+}
+@keyframes fx-confetti-fall {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0);
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drift), 105dvh, 0) rotate(var(--spin));
+  }
+}
+
+/* countdown : le chiffre du compte à rebours n'est plus animé */
+:root[data-fx-countdown='off'] .cd-overlay,
+:root[data-fx-countdown='off'] .cd-digit.tick {
+  animation: none !important;
+}
+
+/* xp-count : points et barre d'expérience apparaissent d'un coup */
+:root[data-fx-xp-count='off'] .xp-gain-total,
+:root[data-fx-xp-count='off'] .xp-gain-lines li,
+:root[data-fx-xp-count='off'] .xp-gain-bar span {
+  animation: none !important;
+}
+
+/* home-scene : plus de vagues ni de rayon derrière le titre */
+:root[data-fx-home-scene='off'] .hero-scene {
+  display: none;
+}
+
+/* ---------- Visuels ---------- */
+
+/* laser-glow : le fil reste un simple trait */
+:root[data-fx-laser-glow='off'] .laser,
+:root[data-fx-laser-glow='off'] .laser-dot {
+  filter: none;
+}
+
+/* piece-relief : plus d'ombre portée sous les pièces */
+:root[data-fx-piece-relief='off'] .piece-body {
+  filter: none;
+}
+
+/* grid-coords : lettres et chiffres des bords masqués (les boutons de tir restent) */
+:root[data-fx-grid-coords='off'] .edge-label {
+  display: none;
+}
+
+/* glass-blur : fond flouté derrière les fenêtres et le compte à rebours (verre dépoli) */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root:not([data-fx-glass-blur='off']) .overlay,
+  :root:not([data-fx-glass-blur='off']) .cd-overlay {
+    -webkit-backdrop-filter: blur(5px);
+    backdrop-filter: blur(5px);
+  }
+}
+
+/* turn-pulse : le bandeau « À toi de jouer » palpite doucement */
+:root:not([data-fx-turn-pulse='off']) .turn-banner.mine {
+  animation: fx-turn-pulse 2200ms ease-in-out infinite;
+}
+@keyframes fx-turn-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+  50% {
+    opacity: 0.84;
+    transform: scale(1.015);
+  }
+}
+
+/* ---------- Mouvement réduit : seules les animations rallumées par le joueur reprennent ---------- */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-fx-laser-draw='forced'] .laser-draw {
+    animation-duration: 520ms !important;
+  }
+  :root[data-fx-sink-shards='forced'] .reveal-layer {
+    display: inline;
+  }
+  :root[data-fx-sink-shards='forced'] .reveal-fx > :not(.rv-shard) {
+    display: none;
+  }
+  :root[data-fx-sink-shards='forced'] .rv-shard {
+    animation-duration: 720ms !important;
+  }
+  :root[data-fx-screen-shake='forced'] .fx-shake {
+    animation-duration: 380ms !important;
+  }
+  :root[data-fx-confetti='forced'] .fx-confetti-bit {
+    animation-duration: 2600ms !important;
+  }
+  :root[data-fx-turn-pulse='forced'] .turn-banner.mine {
+    animation-duration: 2200ms !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+
+/* ---------- Réglages : section « Effets et animations » ---------- */
+.fx-settings .fx-group {
+  margin: 14px 0 2px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.fx-settings .check-row {
+  border-bottom: 1px solid var(--line);
+}
+.fx-settings .fx-reset {
+  margin-top: 14px;
+}

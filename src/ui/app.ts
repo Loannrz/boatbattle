@@ -35,6 +35,7 @@ import { HistoryRecorder } from '../game/history';
 import { activeSet, gameModeSetting, spellConfig } from './library';
 import { resolveMode } from '../engine/modes';
 import { handicapSentence } from './handicapView';
+import { fx } from './fx';
 import { showVersus, type VersusHandle } from './versus';
 import { onlineCards, pairCards, peekPublicProfile, type VersusCard } from '../game/versus';
 import { friendRecords } from '../game/playerStats';
@@ -795,6 +796,7 @@ export class App {
   /** Ouvre l'écran de combat. Purement décoratif : en cas d'erreur, pas d'écran et la partie continue. */
   private openVersus(cards: () => VersusCard[], watch?: PlayerSession): void {
     this.closeVersus();
+    if (!fx('versus')) return; // option « Écran de combat » éteinte (Réglages)
     let off: () => void = () => {};
     let entry: { handle: VersusHandle; cards: () => VersusCard[]; off: () => void } | null = null;
     try {

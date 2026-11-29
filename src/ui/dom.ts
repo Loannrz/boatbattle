@@ -1,5 +1,7 @@
 /** Petits utilitaires DOM (pas de framework). */
 
+import { fx } from './fx';
+
 type Child = Node | string | number | null | undefined | false;
 type Attrs = Record<string, unknown>;
 
@@ -169,9 +171,10 @@ export async function confirmBox(title: string, text: string, ok = 'Confirmer', 
   return v === 'yes';
 }
 
-/** Petite vibration (si le téléphone le permet ; ignoré sur iOS). */
+/** Petite vibration (si le téléphone le permet ; ignoré sur iOS). Coupée par l'option « Vibrations ». */
 export function buzz(ms = 15): void {
   try {
+    if (!fx('vibration')) return;
     navigator.vibrate?.(ms);
   } catch {
     /* non supporté */

@@ -60,6 +60,10 @@ export default defineConfig({
     target: 'es2020',
     assetsInlineLimit: 0,
   },
+  // Port propre à ce projet (5173, celui de Vite par défaut, est souvent pris par un autre projet) ;
+  // les dossiers de travail des agents (.claude/) ne déclenchent pas de rechargement.
+  server: { port: 5180, strictPort: true, watch: { ignored: ['**/.claude/**'] } },
+  preview: { port: 5181, strictPort: true },
   test: {
     include: ['src/**/*.test.ts'],
     // themes.css est lu en texte brut (?raw) par src/ui/themes.test.ts ; Vitest vide les CSS par défaut.

@@ -2,7 +2,10 @@ import '@fontsource/newsreader/latin-400.css';
 import '@fontsource/newsreader/latin-600.css';
 import './ui/themes.css';
 import './styles.css';
+import './ui/fx.css';
 import { App } from './ui/app';
+import { startFx } from './ui/fx';
+import { armAudioUnlock } from './ui/sound';
 import { installPatternDefs } from './ui/boardView';
 import { h } from './ui/dom';
 import { themeChoice } from './ui/storage';
@@ -10,6 +13,10 @@ import { applyTheme } from './ui/themes';
 
 // Thème enregistré : appliqué avant le premier affichage (le script de index.html l'a déjà posé, ici on le confirme).
 applyTheme(themeChoice());
+
+// Effets et animations (Réglages) : attributs data-fx-* posés avant le premier affichage ; sons prêts au premier geste.
+startFx();
+armAudioUnlock();
 
 installPatternDefs();
 

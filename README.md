@@ -9,7 +9,7 @@ Il faut [Node.js](https://nodejs.org) 22.12 ou plus.
 
 ```bash
 npm ci             # installe exactement les versions du package-lock.json
-npm run dev        # serveur de développement : http://localhost:5173
+npm run dev        # serveur de développement : http://localhost:5180
 npm test           # tests : moteur, jeux de pièces, session, protocole, parties à 3-4, hub, parties en ligne (annonces, recherche, signalisation, reprise), modération
 npm run build      # version de production dans le dossier dist/
 npm run preview    # sert la version de production en local
@@ -20,9 +20,9 @@ Pour tester seul, l'accueil propose deux modes sur un seul appareil :
 - **S'entraîner contre un robot** : le robot place ses pièces et tire au hasard.
 - **Tutoriel** : 7 leçons interactives (laser, pièces pleines, miroirs, carnet, déclaration, sorts, mini-partie). La progression est enregistrée sur le téléphone ; au tout premier lancement, l'accueil le propose discrètement.
 
-Sur un téléphone, `http://192.168.x.x:5173` affiche bien l'app, mais sans HTTPS le navigateur bloque le partage, l'installation et le hors-ligne. Pour un vrai test sur téléphone, mettez l'app en ligne (ci-dessous), c'est gratuit.
+Sur un téléphone, `http://192.168.x.x:5180` affiche bien l'app, mais sans HTTPS le navigateur bloque le partage, l'installation et le hors-ligne. Pour un vrai test sur téléphone, mettez l'app en ligne (ci-dessous), c'est gratuit.
 
-Sans configuration, les parties en ligne tournent en **mode essai local** : seuls les onglets d'un même navigateur se voient (un bandeau le rappelle). C'est suffisant pour tout essayer sur un ordinateur : ouvre deux ou trois onglets sur `http://localhost:5173`, publie une partie dans l'un, rejoins-la dans l'autre. Chaque onglet garde son prénom et sa partie. Pour jouer entre de vrais téléphones, voir « Parties en ligne : mise en place ».
+Sans configuration, les parties en ligne tournent en **mode essai local** : seuls les onglets d'un même navigateur se voient (un bandeau le rappelle). C'est suffisant pour tout essayer sur un ordinateur : ouvre deux ou trois onglets sur `http://localhost:5180`, publie une partie dans l'un, rejoins-la dans l'autre. Chaque onglet garde son prénom et sa partie. Pour jouer entre de vrais téléphones, voir « Parties en ligne : mise en place ».
 
 > **Bureau synchronisé avec iCloud** : si le projet est dans un dossier synchronisé (Bureau ou Documents sur Mac), iCloud peut créer des doublons « fichier 2.js » dans `node_modules`, ce qui provoque des erreurs étranges. En cas de doute : `rm -rf node_modules && npm ci`. Mieux encore : déplacez le projet hors du dossier synchronisé.
 
@@ -110,7 +110,7 @@ Relance `npm run dev` : le bandeau « Mode essai local » disparaît. Pour l'app
    supabase login
    supabase link --project-ref xxxxxxxx          # la partie « xxxxxxxx » de l'adresse du projet
    supabase secrets set CLOUDFLARE_TURN_KEY_ID=... CLOUDFLARE_TURN_API_TOKEN=...
-   supabase secrets set ALLOWED_ORIGINS=https://ton-pseudo.github.io,http://localhost:5173
+   supabase secrets set ALLOWED_ORIGINS=https://ton-pseudo.github.io,http://localhost:5180
    supabase functions deploy turn-credentials --no-verify-jwt
    ```
 
@@ -249,6 +249,18 @@ Six thèmes, choisis par toucher sur une vignette (mini grille avec pièces et l
 - **Accessibilité** : le test vérifie, pour chaque thème, un contraste d'au moins 4,5:1 sur les paires texte/fond principales, 3:1 pour le focus et des couleurs de pièces distinctes.
 - **Reste en dur** : les couleurs des joueurs à 3 ou 4 (`PLAYER_COLORS`, `src/ui/app.ts`), l'illustration de l'accueil, les motifs des pièces, le dessin du blindage et les teintes d'état des sorts (or, bleu, rouge, vert des cases trouvées). La couleur `theme-color` de `manifest.webmanifest` (écran de démarrage de l'app installée) reste celle de Papier.
 
+## Effets et animations (Réglages)
+
+Réglages > **Effets et animations** : 18 interrupteurs, regroupés en trois catégories, plus le bouton **Tout réactiver par défaut**. Chaque changement s'applique tout de suite, sans recharger.
+
+- **Animations** : transitions entre écrans (`screen-transitions`), tracé animé du laser (`laser-draw`), éclats d'une pièce coulée (`sink-shards`), secousse de l'écran quand une de tes pièces est touchée ou coulée (`screen-shake`), confettis de victoire (`confetti`), écran de combat (`versus`), compte à rebours 3-2-1 (`countdown`), pièce découverte (`reveal`), déclaration ratée (`claim-fail`), points d'expérience animés (`xp-count`), fond animé de l'accueil (`home-scene`).
+- **Visuels** : halo du laser (`laser-glow`), relief des pièces, c'est-à-dire leur ombre portée (`piece-relief`), coordonnées de la grille (`grid-coords`), flou des panneaux derrière les fenêtres (`glass-blur`, à éteindre sur un téléphone lent), bandeau « À toi de jouer » qui pulse (`turn-pulse`).
+- **Retours** : vibrations (`vibration`) et sons courts synthétisés (`sounds`, tir, touche, pièce coulée, victoire ; **éteints par défaut**, aucun fichier audio, créés seulement après un geste du joueur).
+- **Valeurs par défaut** : c'est `src/config/features.ts` qu'on modifie (`defaultOn` de chaque option). Tout le reste (Réglages, stockage, CSS) lit cette liste.
+- **Réduire les animations** : si le système le demande (`prefers-reduced-motion`), les options marquées `motion` (tracé du laser, éclats, secousse, confettis, bandeau qui pulse) sont éteintes par défaut. Le joueur peut les rallumer lui-même.
+- **Local seulement** : ces options sont des préférences d'affichage de **ce téléphone** (clé `bb.fx.<id>`, valeur `on` ou `off`). Elles n'entrent jamais dans l'état de la partie, les messages réseau ni l'empreinte de version : deux joueurs avec des réglages différents jouent la même partie. L'éclat d'une pièce coulée fait partie de « Pièce découverte » : éteinte, il n'y a plus d'éclats.
+- **Pour le code** : l'option est lue par `fx('<id>')` (`src/ui/fx.ts`) ou par l'attribut `data-fx-<id>="off"` posé sur `<html>` (le CSS : `src/ui/fx.css`). Ajouter une option sans l'utiliser fait échouer `src/ui/fx.test.ts`.
+
 ## Pièces, formes et jeux (Réglages)
 
 - **Jeux de pièces** : *Classique* (les 12 pièces de la version papier) et *Triangles* (miroirs de côté 1 à 4) sont prédéfinis. Vous pouvez les dupliquer, puis modifier la copie : ajouter une forme, choisir sa couleur et son nombre d'exemplaires. Vous pouvez aussi créer, renommer ou supprimer vos propres jeux. L'app vérifie que le jeu tient sur la grille : 24 pièces au plus, et des pièces qui couvrent au plus la moitié de la grille (50 cases sur 10 × 10).
@@ -345,6 +357,7 @@ Au lancement d'une partie, un écran plein écran montre les cartes des joueurs 
 | Partie publiée côté session : places, clé de reprise, compte à rebours, retrait d'un joueur, acceptation d'office | `src/game/session.ts` (`RoomState`, `kick`, `setCountdown`, `autoAccept` ; tests : `room.test.ts`) |
 | Relais TURN : demande des identifiants, repli sur STUN | `src/net/ice.ts` (tests : `ice.test.ts`) ; fonction dans `supabase/functions/turn-credentials/index.ts` |
 | Parties en ligne : accueil, créer, liste et fiche, recherche, salle d'attente, styles | `src/ui/screens/online.ts`, `src/ui/online.css`, `src/ui/onlineCtl.ts` ; branchement dans `src/ui/app.ts` |
+| Effets et animations des Réglages : liste, libellés, valeurs par défaut (allumé ou éteint) | `src/config/features.ts` (lecture et application : `src/ui/fx.ts`, `src/ui/fx.css` ; tests : `src/config/features.test.ts`, `src/ui/fx.test.ts`) |
 | Moteur du laser (pur, documenté) | `src/engine/laser.ts` |
 | Pièce fantôme : champ `ghost` de la forme, forme prédéfinie « Fantôme » | `src/engine/pieces.ts` (`ShapeDef.ghost`, validation, empreinte), `src/config/pieces.ts`, traversée dans `src/engine/laser.ts` (tests : `src/engine/ghost.test.ts`, `src/game/ghost.test.ts`) |
 | Mode test : réserve ×99, robots, passer le tour, annuler, modifier les pièces | `src/game/sandbox.ts` (tests : `sandbox.test.ts`) ; drapeau `sandbox` et `sandboxPass` / `sandboxSetPlacement` dans `src/game/session.ts` |

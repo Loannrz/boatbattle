@@ -22,6 +22,8 @@ import {
 } from '../engine';
 import type { NoteMark } from '../game/session';
 import { h, s } from './dom';
+import { fx } from './fx';
+import { firstDraw, shardVectors } from './fxParticles';
 
 const U = 10;
 
@@ -448,6 +450,16 @@ export function drawRevealFx(piece: BoardPiece, catalog: Catalog, ox: number, oy
     d.style.setProperty('--dy', `${dy.toFixed(1)}px`);
     g.append(d);
   }
+  // éclats : petits losanges lancés dans toutes les directions (option « Éclats de pièce coulée »)
+  if (fx('sink-shards')) {
+    shardVectors(8, Math.max(rx, ry) + 4, Math.round(cx * 31 + cy * 17)).forEach((sh) => {
+      const e = s('rect', { x: cx - sh.size / 2, y: cy - sh.size / 2, width: sh.size, height: sh.size, class: 'rv-shard' });
+      e.style.setProperty('--dx', `${sh.dx}px`);
+      e.style.setProperty('--dy', `${sh.dy}px`);
+      e.style.setProperty('--spin', `${sh.spin}deg`);
+      g.append(e);
+    });
+  }
   for (let i = 0; i < 3; i++) {
     const b = s('circle', { cx: cx + (i - 1) * (rx * 0.6), cy: cy - ry * 0.2, r: 1 + (i % 2) * 0.5, class: 'rv-bubble' });
     b.style.setProperty('--bd', `${i * 90}ms`);
@@ -709,7 +721,9 @@ export function createBoard(opts: BoardOptions): BoardView {
   for (const path of opts.paths ?? []) {
     if (path.points.length < 2) continue;
     const pts = path.points.map((p) => `${G + p.x * U},${G + p.y * U}`).join(' ');
-    svg.append(s('polyline', { points: pts, class: `laser${path.dim ? ' dim' : ''}` }));
+    // tracé animé une seule fois par trajet (l'écran est reconstruit à chaque changement d'état)
+    const drawIt = fx('laser-draw') && firstDraw(`${total}|${path.dim ? 'd' : 'l'}|${pts}`);
+    svg.append(s('polyline', { points: pts, class: `laser${path.dim ? ' dim' : ''}${drawIt ? ' laser-draw' : ''}`, pathLength: drawIt ? 100 : undefined }));
     const [a] = path.points;
     svg.append(s('circle', { cx: G + a.x * U, cy: G + a.y * U, r: 1, class: `laser-dot${path.dim ? ' dim' : ''}` }));
   }

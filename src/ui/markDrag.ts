@@ -3,6 +3,7 @@
 
 import { cellKey, type Cell } from '../engine';
 import type { BoardPiece, BoardView } from './boardView';
+import { buzz } from './dom';
 
 export type Mark = 'x' | 'o' | '?';
 export type MarkTool = Mark | 'erase';
@@ -145,7 +146,7 @@ export function attachMarkDrag(board: BoardView, o: MarkDragOptions): void {
           return;
         }
         start(down.cell);
-        navigator.vibrate?.(15);
+        buzz(15);
       }, LONG_PRESS_MS);
   });
 

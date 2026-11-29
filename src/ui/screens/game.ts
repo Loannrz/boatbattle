@@ -46,6 +46,8 @@ import { clockBadge, timeoutNote } from '../turnClockView';
 import { turnLimitLabel } from '../../game/turnClock';
 import { playerColor, type App, type GameCtx } from '../app';
 import { emoteButton } from '../emotes';
+import { fx } from '../fx';
+import { playOverFx, playTurnFx } from '../fxRun';
 import { RevealTracker, SHOCK_MS, SINK_MS, claimFxOn, claimKey, revealLabel, sinkLabel } from '../reveal';
 import '../reveal.css';
 import '../versus.css';
@@ -268,6 +270,7 @@ function claimFxEntries(session: PlayerSession, owner: PlayerIndex) {
 
 /** Déclarations ratées en cours d'animation sur la grille de `owner` (la forme coule). */
 function sinksFor(session: PlayerSession, owner: PlayerIndex, label: boolean): SinkFx[] {
+  if (!fx('claim-fail')) return [];
   const tracker = revealTrackers.get(session);
   if (!tracker) return [];
   const now = performance.now();
@@ -282,6 +285,7 @@ function sinksFor(session: PlayerSession, owner: PlayerIndex, label: boolean): S
 
 /** Pièces blindées dont le bouclier vient d'être touché : petit choc sur la pièce fissurée. */
 function withShocks(session: PlayerSession, owner: PlayerIndex, shield: { placements: BoardPiece[] }, catalog: Catalog): BoardPiece[] {
+  if (!fx('reveal')) return shield.placements;
   const tracker = revealTrackers.get(session);
   if (!tracker || !shield.placements.length) return shield.placements;
   const now = performance.now();
@@ -301,7 +305,7 @@ function withShocks(session: PlayerSession, owner: PlayerIndex, shield: { placem
 /** Ajoute l'animation aux pièces tout juste découvertes (lecture seule : les positions ne bougent pas). */
 function withReveals(session: PlayerSession, claims: Claim[], sunk: { placements: BoardPiece[] }, catalog: Catalog, guesses: readonly GuessShape[], label: boolean): BoardPiece[] {
   const tracker = revealTrackers.get(session);
-  if (!tracker) return sunk.placements;
+  if (!tracker || !fx('reveal')) return sunk.placements;
   const now = performance.now();
   const keys = claimKeys(session, claims);
   const keyOf = new Map<string, string>(); // pieceId -> clé de la déclaration qui l'a coulée
@@ -706,6 +710,7 @@ export function renderWaiting(app: App, ctx: GameCtx, session: PlayerSession): H
 
 export function renderPlaying(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
   syncReveals(session);
+  playTurnFx(session); // sons et secousse des tours arrivés depuis le dernier affichage
   const tab = app.ui.tab;
   let content: HTMLElement;
   if (tab === 'notes') content = notesTab(app, session);
@@ -1267,6 +1272,7 @@ export function renderOver(app: App, ctx: GameCtx, session: PlayerSession): HTML
   const cat = session.catalog!;
   const winner = session.winner!;
   const won = winner === st.me;
+  playOverFx(session, won); // dernier tour, puis sons et confettis de victoire (une fois par partie)
   const multi = session.playerCount > 2;
   const mine = st.log.filter((e) => e.by === st.me);
   const shots = mine.filter((e) => e.action.kind === 'shot').length;

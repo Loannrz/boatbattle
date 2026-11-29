@@ -29,6 +29,7 @@ import { modeSheet, modesSection } from './modes';
 import { confirmBox, h, icon, modal, s, toast } from '../dom';
 import { ICONS } from '../icons';
 import { themeSection } from '../themeView';
+import { fxSection } from '../fxView';
 import { pieceColorCss } from '../themes';
 import { TURN_LIMITS, turnLimitLabel } from '../../game/turnClock';
 import { emotesEnabled, saveEmotesEnabled, saveTurnLimit, turnLimit } from '../storage';
@@ -267,6 +268,7 @@ export function renderSettings(onBack: () => void): HTMLElement {
       themeSection(),
       turnLimitSection(),
       emotesSection(),
+      fxSection(),
       modesSection((id) => go({ kind: 'mode', id })),
       spellsSection(),
       h('h2', { class: 'section-title' }, 'Jeu de pièces des nouvelles parties'),
