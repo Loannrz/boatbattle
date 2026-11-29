@@ -351,7 +351,7 @@ export class HistoryRecorder {
       set: main.mySetHash!,
       log: st.log.map((e) => ({ n: e.n, by: e.by, target: e.target, action: e.action, result: e.result })),
       gm: st.gameMode && st.gameMode !== DEFAULT_MODE ? st.gameMode : undefined,
-      tl: st.turnLimit ? st.turnLimit : undefined,
+      tl: main.turnLimit ? main.turnLimit : undefined, // chrono réellement appliqué (Blitz : le sien)
       rank: main.ranking,
       hc: st.handicap ? cleanHandicap(st.handicap) : undefined,
       views,

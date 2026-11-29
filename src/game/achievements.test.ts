@@ -4,7 +4,7 @@
  * puzzle du jour.
  */
 import { describe, expect, it } from 'vitest';
-import { SPELL_IDS } from '../engine';
+import { MODE_IDS, SPELL_IDS } from '../engine';
 import { ACHIEVEMENTS, ACH_KEY, CATEGORIES, checkAchievements, cleanAchMemory, evaluate, loadAchMemory, saveAchMemory, type Facts, type PuzzleDay } from './achievements';
 import { EXTRA_ACHIEVEMENTS } from './achievementsExtra';
 import { cleanArchive, cleanSummary, emptyArchive, mergeCareer, saveCareer, type GameSummary } from './career';
@@ -30,7 +30,7 @@ const many = (n: number, over: Partial<GameSummary> | ((i: number) => Partial<Ga
 const names = (n: number, name = 'Pièce') => Array.from({ length: n }, (_, i) => `${name} ${i}`);
 const F = (games: GameSummary[], extra: Partial<Facts> = {}): Facts => ({ games, puzzle: [], tutorialDone: false, ...extra });
 const days = (n: number, wrong = 1): PuzzleDay[] => Array.from({ length: n }, (_, i) => ({ date: shiftDay('2026-01-01', i), counted: true, wrong }));
-const MODES = ['standard', 'fog', 'race3', 'rain', 'ammo'] as const;
+const MODES = MODE_IDS; // tous les modes, nouveaux compris (Blitz, Chasse aux points, Amiral, Équipes)
 const lose = (over: Partial<GameSummary> = {}) => ({ won: false, rank: 2, ...over });
 
 /** Pour chaque succès, un jeu de données qui le débloque. */

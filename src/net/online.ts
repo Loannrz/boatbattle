@@ -14,7 +14,7 @@
  * parseAd), chaque émetteur est limité en débit, et une arrivée réserve sa place dès l'offre, avec un délai.
  */
 
-import { gridSizeOf, setHash, setStats, type GameModeId, type PieceSet, type SpellConfig } from '../engine';
+import { gridSizeOf, resolveMode, setHash, setStats, type GameModeId, type PieceSet, type SpellConfig } from '../engine';
 import {
   RateLimiter,
   adIsIdle,
@@ -107,10 +107,12 @@ export interface HostSetup {
 
 /** Session d'hôte d'une partie publiée (salon ouvert, canal tiré au sort : clé publique ou code privé). */
 export function createHostSession(setup: HostSetup, store: KeyValueStore | null, storeKey: string, now: number = Date.now(), random?: () => number): PlayerSession {
-  const state = freshState('online', 0, setup.name, newGameId(), setup.set, setup.cfg, undefined, setup.limit, setup.mode);
+  // Le mode et le nombre de places vont toujours ensemble (Équipes 2 contre 2 : 4 places) ; sinon Standard.
+  const seats = Math.max(2, Math.min(4, Math.floor(setup.seats)));
+  const state = freshState('online', 0, setup.name, newGameId(), setup.set, setup.cfg, undefined, setup.limit, resolveMode(setup.mode, 'online', seats));
   state.room = {
     key: setup.pub ? newRoomKey() : roomKeyOfCode(newPrivateCode(random)),
-    seats: Math.max(2, Math.min(4, Math.floor(setup.seats))),
+    seats,
     name: setup.gameName,
     pub: setup.pub,
     since: now,

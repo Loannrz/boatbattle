@@ -3,7 +3,7 @@
  * Écran autonome (gère sa propre navigation interne, comme les Réglages).
  */
 
-import { cellKey, sameEdge, type Edge } from '../../engine';
+import { TEAMS, cellKey, parseMode, sameEdge, teamOf, wonGame, type Edge } from '../../engine';
 import { clearHistory, deleteGame, fogActive, hasView, loadHistory, modeLabel, finalRanking, replaySession, reviewTurns, shotKnown, type HistGame, type HistoryFile } from '../../game/history';
 import type { PlayerIndex } from '../../game/protocol';
 import type { NoteMark, PlayerSession, TurnEntry } from '../../game/session';
@@ -52,10 +52,19 @@ function chip(g: HistGame, i: PlayerIndex, opts: { name?: boolean; small?: boole
   );
 }
 
-/** Victoire / Défaite pour « moi » ; en un seul téléphone, le nom du gagnant. */
+/** Équipes 2 contre 2 : l'équipe gagnante d'une partie enregistrée (null dans les autres modes). */
+const winningTeam = (g: HistGame): 0 | 1 | null => (parseMode(g.gm) === 'teams' && g.names.length === 4 ? teamOf(g.win) : null);
+
+/** Qui a gagné : le nom du gagnant, ou en Équipes le nom de l'équipe. */
+const winnerText = (g: HistGame): string => {
+  const t = winningTeam(g);
+  return t === null ? g.names[g.win] : TEAMS[t].name;
+};
+
+/** Victoire / Défaite pour « moi » (Équipes : celle de mon équipe) ; en un seul téléphone, le nom du gagnant. */
 function outcomeTag(g: HistGame): HTMLElement {
   if (g.mode === 'local') return h('span', { class: 'tag tag-muted' }, `${g.names[g.win]} gagne`);
-  return g.win === g.me ? h('span', { class: 'tag tag-ok' }, 'Victoire') : h('span', { class: 'tag tag-bad' }, 'Défaite');
+  return wonGame(parseMode(g.gm) ?? 'standard', g.win, g.me, g.names.length) ? h('span', { class: 'tag tag-ok' }, 'Victoire') : h('span', { class: 'tag tag-bad' }, 'Défaite');
 }
 
 /** Tirs reçus par la grille de `owner` pendant les `k` premiers tours (public : tout le monde les a vus). */
@@ -164,7 +173,7 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
                 h(
                   'div',
                   { class: 'muted small' },
-                  g.names.length > 2 ? `Classement : ${rank.map((i, n) => `${n + 1}. ${g.names[i]}`).join(' · ')}` : `Gagnant : ${g.names[g.win]}`,
+                  g.names.length > 2 ? `${winningTeam(g) === null ? '' : `${winnerText(g)} gagne · `}Classement : ${rank.map((i, n) => `${n + 1}. ${g.names[i]}`).join(' · ')}` : `Gagnant : ${g.names[g.win]}`,
                   ` · ${g.log.length} tour${g.log.length > 1 ? 's' : ''}`,
                 ),
               ),
@@ -310,7 +319,7 @@ export function renderHistory(onHome: () => void, openId: string | null = null):
             h('div', null, h('strong', null, entry.by === me && g.mode !== 'local' ? 'Toi' : g.names[entry.by]), entry.target !== entry.by ? ` sur ${entry.target === me && g.mode !== 'local' ? 'toi' : g.names[entry.target]}` : '', ' : ', stepText(entry, g, sMe)),
           )
         : h('p', { class: 'muted' }, 'Les grilles au départ. Touche « suivant » pour avancer.'),
-      k === N ? h('p', { class: 'hist-end' }, `Fin de partie : ${g.names[g.win]} gagne.`) : null,
+      k === N ? h('p', { class: 'hist-end' }, `Fin de partie : ${winnerText(g)} gagne.`) : null,
     );
 
     const fullSession = replaySession(g, set, me, N);

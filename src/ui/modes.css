@@ -1,0 +1,25 @@
+/* ---------- modes Blitz, Chasse aux points, Amiral, Équipes 2 contre 2 ---------- */
+:root {
+  --team-0: #e8684a; /* Équipe Corail (places 1 et 3) */
+  --team-1: #2a9db5; /* Équipe Lagon (places 2 et 4) */
+  --on-team: #fff;
+}
+.team-tag { color: var(--on-team); font-weight: 700; }
+.team-tag.team-0 { background: var(--team-0); }
+.team-tag.team-1 { background: var(--team-1); }
+.team-group { gap: 3px; padding: 1px 6px 1px 1px; border-radius: 999px; border: 1.5px solid var(--line); }
+.team-group.team-0 { border-color: var(--team-0); }
+.team-group.team-1 { border-color: var(--team-1); }
+/* Pastille d'un joueur en Équipes : anneau de la couleur de son équipe */
+.pchip.team-0 .pchip-dot { box-shadow: 0 0 0 2px var(--team-0); }
+.pchip.team-1 .pchip-dot { box-shadow: 0 0 0 2px var(--team-1); }
+.seat .team-tag, .ranking .team-tag { font-size: 0.72rem; padding: 1px 6px; }
+
+/* Amiral */
+.admiral-star { color: #d9a400; font-size: 1rem; line-height: 1; }
+.admiral-chip { font-weight: 600; }
+.admiral-pick { display: flex; flex-direction: column; gap: 6px; }
+.admiral-pick .choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.admiral-pick .choices .btn { min-height: 40px; }
+.admiral-pick .choices .btn[aria-pressed='true'] { border-color: #d9a400; box-shadow: 0 0 0 2px #d9a40066; }
+.piece-admiral-mark { font-size: 4.4px; fill: #d9a400; stroke: #3a2a00; stroke-width: 0.6; paint-order: stroke; pointer-events: none; font-weight: 700; }

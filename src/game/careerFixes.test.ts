@@ -221,12 +221,14 @@ describe('rapidité, sans faute, grilles : jeu de 5 pièces ou plus, hors Muniti
     for (const k of ['fs30', 'fs20', 'fs14', 'ft40', 'ft28', 'ft20', 'econ', 'flaw', 'wg6', 'wcustom']) expect(t[k], k).toBe(1);
     expect(gameTallies(sum({ ...base, pc: 5, ctx: 'bot' })).botclean).toBe(1);
   });
-  it('Munitions limitées et Course aux 3 : pas de succès de rapidité', () => {
-    for (const gm of ['ammo', 'race3'] as const) {
+  it('Munitions limitées, Course aux 3, Blitz, Chasse aux points et Amiral : pas de succès de rapidité', () => {
+    for (const gm of ['ammo', 'race3', 'blitz', 'points', 'admiral'] as const) {
       const t = gameTallies(sum({ ...base, pc: 8, gm }));
       for (const k of ['fs30', 'fs20', 'fs14', 'ft40', 'ft28', 'ft20', 'econ']) expect(t[k], `${gm} ${k}`).toBeUndefined();
       expect(t.flaw).toBe(1); // le reste compte
     }
+    // Équipes : comme Standard (la rapidité ne vise de toute façon que les parties à deux)
+    expect(gameTallies(sum({ ...base, pc: 8, gm: 'teams' })).econ).toBe(1);
   });
 });
 

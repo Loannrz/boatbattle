@@ -74,7 +74,17 @@ import {
   parseMode,
   MODE_PARAMS,
   DEFAULT_MODE,
+  isWinnerIn,
+  modeAllowed,
+  modeDef,
+  modeForcesSpells,
+  orderOptsFor,
+  pointsOf,
+  sameTeam,
+  turnLimitFor,
+  turnsLeftOf,
   type GameModeId,
+  type OrderOpts,
   type FogLevel,
   type Catalog,
   type DiagName,
@@ -271,6 +281,11 @@ export interface PlayerState {
   handicap?: Handicap | null;
   /** Partie publiée en ligne : canal, places, nom (voir RoomState). Absent = aucune. */
   room?: RoomState | null;
+  /**
+   * Mode Amiral : id de MA pièce désignée comme vaisseau amiral (secret, jamais envoyé). Absent ou null =
+   * pas encore choisi (ou autre mode). Choisi avant « Prêt » ; figé ensuite.
+   */
+  admiral?: string | null;
 }
 
 export type Phase = 'lobby' | 'review' | 'setup' | 'waiting' | 'playing' | 'over';
@@ -347,8 +362,8 @@ export function freshState(mode: Mode, me: PlayerIndex, myName: string, gameId: 
     log: [],
     pending: null,
     notes: {},
-    // Pluie de sorts : les sorts sont activés d'office (sinon il n'y aurait rien à recevoir).
-    spellCfg: gameMode === 'rain' ? { ...cloneSpellConfig(spellCfg), enabled: true } : cloneSpellConfig(spellCfg),
+    // Pluie de sorts, Blitz : les sorts sont activés d'office (sinon il n'y aurait rien à recevoir).
+    spellCfg: modeForcesSpells(gameMode) ? { ...cloneSpellConfig(spellCfg), enabled: true } : cloneSpellConfig(spellCfg),
     gameMode,
     turnLimit: sanitizeTurnLimit(turnLimit),
     clock: null,
@@ -472,7 +487,11 @@ export class PlayerSession {
       const room = st.room === undefined || st.room === null ? null : cleanRoom(st.room);
       if (room) st.room = room;
       else delete st.room;
-      return new PlayerSession(st, store, key);
+      // Amiral : un identifiant mal formé est oublié (le placement prêt sans amiral reprend un tirage au hasard, voir markReady).
+      if (st.admiral !== undefined && st.admiral !== null && !(typeof st.admiral === 'string' && st.admiral.length <= 120)) delete st.admiral;
+      const session = new PlayerSession(st, store, key);
+      if (st.gameMode === 'admiral' && st.ready && !session.admiralValid(st.admiral ?? null)) st.admiral = session.randomAdmiral();
+      return session;
     } catch {
       return null;
     }
@@ -520,7 +539,16 @@ export class PlayerSession {
   /** Le chrono s'applique-t-il à ce joueur ? Jamais au robot. */
   clockAppliesTo(p: PlayerIndex): boolean {
     const s = this.state;
-    return (s.turnLimit ?? 0) > 0 && !(s.mode === 'bot' && p === 1);
+    return this.turnLimit > 0 && !(s.mode === 'bot' && p === 1);
+  }
+
+  /**
+   * Chrono par tour réellement appliqué, en secondes (0 = aucun) : Blitz impose le sien (turnLimitFor),
+   * sinon le réglage de l'hôte (`state.turnLimit`, seul envoyé sur le réseau). Jamais en mode test.
+   */
+  get turnLimit(): number {
+    const s = this.state;
+    return s.sandbox ? 0 : turnLimitFor(s.gameMode, s.turnLimit ?? 0);
   }
 
   /**
@@ -531,7 +559,7 @@ export class PlayerSession {
     if (hold === this.clockHold) return;
     this.clockHold = hold;
     const c = this.state.clock;
-    if (!hold && c) this.state.clock = { n: c.n, left: (this.state.turnLimit ?? 0) * 1000, since: null };
+    if (!hold && c) this.state.clock = { n: c.n, left: this.turnLimit * 1000, since: null };
     this.syncClock();
   }
 
@@ -539,7 +567,7 @@ export class PlayerSession {
   get clockInfo(): { player: PlayerIndex; ms: number; paused: boolean } | null {
     const s = this.state;
     const c = s.clock;
-    if (!c || (s.turnLimit ?? 0) <= 0 || this.phase !== 'playing') return null;
+    if (!c || this.turnLimit <= 0 || this.phase !== 'playing') return null;
     const cur = this.attackerOf(s.log.length);
     if (cur === null || c.n !== s.log.length || !this.clockAppliesTo(cur)) return null;
     return { player: cur, ms: clockLeft(c, Date.now()), paused: c.since === null };
@@ -566,7 +594,7 @@ export class PlayerSession {
    */
   private syncClock(): void {
     const s = this.state;
-    if ((s.turnLimit ?? 0) <= 0) {
+    if (this.turnLimit <= 0) {
       s.clock = null;
       this.stopClockTimer();
       return;
@@ -585,7 +613,7 @@ export class PlayerSession {
       // Tir de face : le sort ne prend pas le tour, le temps restant est repris (même tour) au lieu de repartir de zéro.
       const prev = s.clock;
       const carry = !!prev && prev.n === n - 1 && frontArmedAt(s.log, n, cur);
-      s.clock = { n, left: carry && prev ? Math.max(1000, clockLeft(prev, now)) : (s.turnLimit ?? 0) * 1000, since: now };
+      s.clock = { n, left: carry && prev ? Math.max(1000, clockLeft(prev, now)) : this.turnLimit * 1000, since: now };
     }
     const mine = cur === s.me;
     const waiting = mine && !!s.pending;
@@ -1039,9 +1067,19 @@ export class PlayerSession {
     return out;
   }
 
-  /** Dans une partie à deux : l'adversaire. Sinon le premier adversaire vivant (pour les textes). */
+  /** Dans une partie à deux : l'adversaire. Sinon le premier adversaire vivant (en Équipes : de l'équipe adverse ; pour les textes). */
   get opp(): PlayerIndex {
-    return this.aliveOpponents[0] ?? this.opponents[0] ?? ((1 - this.state.me) as PlayerIndex);
+    return this.aliveEnemies[0] ?? this.aliveOpponents[0] ?? this.opponents[0] ?? ((1 - this.state.me) as PlayerIndex);
+  }
+
+  /** Équipes 2 contre 2 : `i` est mon coéquipier. Toujours faux dans les autres modes. */
+  isTeammate(i: PlayerIndex, of: PlayerIndex = this.state.me): boolean {
+    return sameTeam(this.state.gameMode, of, i);
+  }
+
+  /** Adversaires encore en jeu que je peux viser : tous, sauf mon coéquipier en Équipes. */
+  get aliveEnemies(): PlayerIndex[] {
+    return this.aliveOpponents.filter((i) => !this.isTeammate(i));
   }
 
   get alivePlayers(): PlayerIndex[] {
@@ -1159,6 +1197,7 @@ export class PlayerSession {
     const w = this.winner;
     const set = this.state.pieceSet;
     if (w === null || !set) return null;
+    if (this.state.gameMode === 'teams') return null; // Équipes : le désavantage vise un seul gagnant, il n'existe pas ici
     const count = nextHandicapCount(this.state.handicap, w, set);
     return count > 0 ? { p: w, count } : null;
   }
@@ -1183,13 +1222,13 @@ export class PlayerSession {
 
   attackerOf(n: number): PlayerIndex | null {
     const f = this.state.firstPlayer;
-    return f === null ? null : attackerAt(f, this.state.log, n, RULES, this.playerCount);
+    return f === null ? null : attackerAt(f, this.state.log, n, RULES, this.playerCount, this.orderOpts);
   }
 
-  /** Diversion : joueur que l'attaquant du tour n doit viser (null = libre). */
+  /** Diversion : joueur que l'attaquant du tour n doit viser (null = libre ; jamais son coéquipier en Équipes). */
   forcedTargetOf(n: number): PlayerIndex | null {
     const f = this.state.firstPlayer;
-    return f === null ? null : forcedTargetAt(f, this.state.log, n, this.playerCount);
+    return f === null ? null : forcedTargetAt(f, this.state.log, n, this.playerCount, RULES, this.orderOpts);
   }
 
   get forcedTarget(): PlayerIndex | null {
@@ -1200,6 +1239,22 @@ export class PlayerSession {
     const s = this.state;
     if (!s.launched || s.firstPlayer === null || s.players.length < 2) return null;
     return this.outcome.winner;
+  }
+
+  /** `p` a-t-il gagné ? (Équipes 2 contre 2 : les deux joueurs de l'équipe gagnante.) Faux tant que la partie n'est pas finie. */
+  isWinner(p: PlayerIndex = this.state.me): boolean {
+    return this.winner !== null && isWinnerIn(this.outcome, p);
+  }
+
+  /** Options de l'ordre des tours du mode (quota de la Chasse aux points, Diversion en Équipes). */
+  private get orderOpts(): OrderOpts {
+    return orderOptsFor(this.state.gameMode);
+  }
+
+  /** Le mode de la partie va-t-il avec ce nombre de joueurs, dans ce contexte ? (Équipes : 4 en ligne.) */
+  get modeFits(): boolean {
+    const s = this.state;
+    return modeAllowed(s.gameMode, s.mode, s.players.length);
   }
 
   /** Fin de partie selon le mode (dernier à flot, course, munitions épuisées). */
@@ -1214,6 +1269,50 @@ export class PlayerSession {
   }
 
   // ---------- modes de jeu ----------
+
+  /** Chasse aux points : points marqués par `p` (null dans les autres modes). */
+  pointsOf(p: PlayerIndex = this.state.me): number | null {
+    return this.state.gameMode === 'points' ? pointsOf(this.state.log, p) : null;
+  }
+
+  /** Chasse aux points : tours qu'il reste à jouer à `p` (null dans les autres modes). */
+  turnsLeftOf(p: PlayerIndex = this.state.me): number | null {
+    return turnsLeftOf(this.state.gameMode, this.state.log, p);
+  }
+
+  // ---------- Amiral ----------
+
+  /** Mode Amiral : ma pièce désignée comme vaisseau amiral (null = pas encore choisie, ou autre mode). */
+  get admiral(): string | null {
+    return this.state.gameMode === 'admiral' ? (this.state.admiral ?? null) : null;
+  }
+
+  /** L'amiral `id` est-il valable : une pièce de mon jeu de base, sans celles qu'un désavantage me retire (jamais un Renfort) ? */
+  admiralValid(id: string | null): boolean {
+    const set = this.state.pieceSet;
+    if (!id || !set) return false;
+    const removed = this.removedOf(this.state.me);
+    return catalogOf(set).pieces.some((p) => p.id === id && !removed.has(p.id));
+  }
+
+  /** Amiral tiré au hasard parmi mes pièces (robot, ou « Prêt » sans choix). */
+  randomAdmiral(): string | null {
+    const set = this.state.pieceSet;
+    if (!set) return null;
+    const removed = this.removedOf(this.state.me);
+    const pool = catalogOf(set).pieces.filter((p) => !removed.has(p.id));
+    return pool.length ? pool[Math.min(pool.length - 1, Math.floor(this.random() * pool.length))].id : null;
+  }
+
+  /** Mode Amiral : désigne (ou retire, null) mon vaisseau amiral, avant « Prêt » seulement. */
+  setAdmiral(id: string | null): boolean {
+    const s = this.state;
+    if (s.gameMode !== 'admiral' || s.ready) return false;
+    if (id !== null && !this.admiralValid(id)) return false;
+    s.admiral = id;
+    this.changed();
+    return true;
+  }
 
   /** Tirs laser qu'il me reste (ou qu'il reste à `p`) : Munitions limitées seulement, sinon null. */
   ammoOf(p: PlayerIndex = this.state.me): number | null {
@@ -1422,6 +1521,7 @@ export class PlayerSession {
     const s = this.state;
     if (s.me !== 0 || s.launched || s.players.length < 2) return false;
     if (!this.opponents.every((i) => this.isOnline(i))) return false;
+    if (this.launchBlocked) return false;
     s.launched = true;
     this.countdownEnd = null;
     this.sendRoster();
@@ -1429,6 +1529,14 @@ export class PlayerSession {
     this.emit({ type: 'launched' });
     this.changed();
     return true;
+  }
+
+  /** Pourquoi le mode empêche de lancer avec les joueurs présents (null = possible). Équipes : exactement 4 joueurs. */
+  get launchBlocked(): string | null {
+    const s = this.state;
+    if (modeAllowed(s.gameMode, s.mode, s.players.length)) return null;
+    const d = modeDef(s.gameMode);
+    return d.minPlayers === d.maxPlayers ? `${d.name} se joue à ${d.minPlayers} joueurs exactement.` : `${d.name} se joue de ${d.minPlayers} à ${d.maxPlayers} joueurs.`;
   }
 
   /** Hôte, dans le salon : retire un invité (déconnecté) ; les suivants avancent d'une place. */
@@ -1529,8 +1637,17 @@ export class PlayerSession {
   /** Valide le placement complet et annonce "Prêt". Retourne false si invalide. */
   markReady(): boolean {
     const cat = this.myCatalog; // désavantage : mes pièces retirées ne se posent pas (« pièce inconnue »)
-    if (this.state.ready) return true;
-    if (!cat || validatePlacement(this.state.placement, cat, { requireAll: true }).length > 0) return false;
+    const s = this.state;
+    if (s.ready) return true;
+    if (!cat || validatePlacement(s.placement, cat, { requireAll: true }).length > 0) return false;
+    // Amiral : sans choix valable (robot, mode test, ancienne sauvegarde), tirage au hasard. L'interface impose le choix à l'humain.
+    if (s.gameMode === 'admiral' && !this.admiralValid(s.admiral ?? null)) {
+      s.admiral = this.randomAdmiral();
+      if (!s.admiral) return false;
+    }
+    // Blitz : chacun reçoit ses sorts de départ en se déclarant prêt (une seule fois : « Prêt » ne se rejoue pas ; la liste
+    // des joueurs est figée, le salon étant fermé). Tirés sur mon téléphone, comme tout gain de sort : la réserve reste privée.
+    if (s.gameMode === 'blitz' && !s.sandbox && s.spellCfg.enabled) for (let i = 0; i < MODE_PARAMS.blitzSpells; i++) this.gain();
     this.state.ready = true;
     this.state.players[this.state.me].ready = true;
     this.send({ t: 'ready' }, 'all');
@@ -1543,6 +1660,7 @@ export class PlayerSession {
   targetBlocked(target: PlayerIndex): string | null {
     if (target === this.state.me || target >= this.playerCount) return 'Tu ne peux pas te viser toi-même.';
     if (!this.isAlive(target)) return `${this.nameOf(target)} est déjà éliminé.`;
+    if (this.isTeammate(target)) return `${this.nameOf(target)} est ton coéquipier : vise l’équipe adverse.`;
     const forced = this.forcedTarget;
     if (forced !== null && forced !== target) return `Diversion : tu dois viser ${this.nameOf(forced)}.`;
     return null;
@@ -1638,6 +1756,8 @@ export class PlayerSession {
       handicap = drawHandicap(s.pieceSet, next.p, next.count, () => this.random());
       if (!handicap) return false;
     }
+    // Un mode qui ne va pas avec les joueurs présents (Équipes à moins de 4) repasse en Standard. Retour au salon : vérifié au lancement.
+    if (gameMode && !lobby && !modeAllowed(gameMode, s.mode, this.playerCount)) gameMode = DEFAULT_MODE;
     const gameId = newGameId();
     this.resetFor(gameId, set ?? null, cfg, lobby, limit, gameMode, handicap);
     this.state.myNewGameId = gameId;
@@ -1724,6 +1844,10 @@ export class PlayerSession {
         return;
       case 'start':
         if (from === 0 && s.me !== 0 && s.firstPlayer === null && s.pieceSet && s.launched && msg.firstPlayer < this.playerCount) {
+          if (!this.modeFits) {
+            this.emit({ type: 'error', message: `L’hôte lance une partie ${modeDef(s.gameMode).name} avec ${s.players.length} joueurs : refusé.` });
+            return;
+          }
           s.firstPlayer = msg.firstPlayer;
           this.emit({ type: 'started', firstPlayer: msg.firstPlayer });
           this.changed();
@@ -1872,6 +1996,8 @@ export class PlayerSession {
     if (from === 0 && s.me !== 0 && msg.cfg && s.log.length === 0 && !s.ready) s.spellCfg = cloneSpellConfig(msg.cfg);
     if (from === 0 && s.me !== 0 && msg.limit !== undefined && s.log.length === 0 && !s.ready) s.turnLimit = sanitizeTurnLimit(msg.limit);
     if (from === 0 && s.me !== 0 && msg.mode && s.log.length === 0 && !s.ready) s.gameMode = msg.mode;
+    // Pluie de sorts, Blitz : sorts activés d'office, même si l'hôte envoie autre chose.
+    if (from === 0 && s.me !== 0 && s.log.length === 0 && !s.ready && modeForcesSpells(s.gameMode)) s.spellCfg.enabled = true;
 
     // Jeu de pièces
     if (from === 0 && s.me !== 0 && msg.set) {
@@ -1900,12 +2026,13 @@ export class PlayerSession {
       else delete s.handicap;
       const removed = this.removedOf(s.me);
       s.placement = s.placement.filter((p) => !removed.has(p.pieceId)); // une pièce qui m'est retirée ne reste pas posée
+      if (s.admiral && removed.has(s.admiral)) s.admiral = null; // ni désignée comme amiral
     }
     if (s.me === 0) {
       s.players[from].setHash = msg.setHash;
       if (msg.setHash === this.mySetHash) s.players[from].refused = false;
     }
-    if (from === 0 && s.firstPlayer === null && msg.firstPlayer !== null && s.me !== 0 && s.pieceSet && s.launched && msg.firstPlayer < this.playerCount) s.firstPlayer = msg.firstPlayer;
+    if (from === 0 && s.firstPlayer === null && msg.firstPlayer !== null && s.me !== 0 && s.pieceSet && s.launched && msg.firstPlayer < this.playerCount && this.modeFits) s.firstPlayer = msg.firstPlayer;
 
     // Nouvelle partie apprise par ce 'sync' (revanche manquée) : le jeu proposé passe par la même règle d'acceptation.
     if (s.proposedSet && s.refusedHash === null) this.autoAccept();
@@ -1978,14 +2105,19 @@ export class PlayerSession {
     if (!alive.includes(turn.by)) return 'joueur éliminé';
     const own = isOwnAction(turn.action);
     if (own !== (turn.target === turn.by)) return 'cible incohérente';
+    // Amiral : « amiral coulé » n'existe que dans ce mode, et une élimination y passe toujours par l'amiral.
+    if (turn.result.kind === 'claim' && turn.result.admiral === true && s.gameMode !== 'admiral') return 'amiral hors du mode Amiral';
+    if (turn.result.kind === 'claim' && turn.result.eliminated === true && s.gameMode === 'admiral' && turn.result.admiral !== true) return 'élimination sans amiral coulé';
     if (turn.action.kind === 'claim' && turn.result.kind === 'claim' && turn.result.shield) {
       const c = turn.action.claim;
       const armored = s.pieceSet?.entries.some((e) => e.armored === true && e.shape === c.shape && e.color === c.color);
       if (!armored) return 'bouclier sur une pièce non blindée';
     }
-    if (turn.action.kind === 'pass' && !s.sandbox && !((s.turnLimit ?? 0) > 0 && this.clockAppliesTo(turn.by))) return 'pas de chrono dans cette partie';
+    if (turn.action.kind === 'pass' && !s.sandbox && !(this.turnLimit > 0 && this.clockAppliesTo(turn.by))) return 'pas de chrono dans cette partie';
+    if (!this.modeFits && !s.sandbox) return 'mode incompatible avec le nombre de joueurs';
     if (!own) {
       if (!alive.includes(turn.target)) return 'cible éliminée';
+      if (sameTeam(s.gameMode, turn.by, turn.target)) return 'coéquipier visé';
       const forced = this.forcedTargetOf(n);
       if (forced !== null && forced !== turn.target) return 'cible imposée par Diversion non respectée';
     }
@@ -2028,7 +2160,7 @@ export class PlayerSession {
   /** Joueurs gelés (qui sauteront leur prochain tour) au moment du tour n. */
   frozenAt(n: number): PlayerIndex[] {
     const f = this.state.firstPlayer;
-    return f === null ? [] : orderAt(f, this.state.log, n, this.playerCount).frozen;
+    return f === null ? [] : orderAt(f, this.state.log, n, this.playerCount, RULES, this.orderOpts).frozen;
   }
 
   isFrozen(i: PlayerIndex): boolean {
@@ -2041,7 +2173,7 @@ export class PlayerSession {
     const f = s.firstPlayer;
     if (f === null || !this.isMyTurn) return null;
     const probe: PublicTurn = { n: s.log.length, by: s.me, target: s.me, action: { kind: 'spell', spell: 'self' }, result: { kind: 'spell', spell: 'self' } };
-    return attackerAt(f, [...s.log, probe], s.log.length + 1, RULES, this.playerCount);
+    return attackerAt(f, [...s.log, probe], s.log.length + 1, RULES, this.playerCount, this.orderOpts);
   }
 
   /** Adversaires que ce sort peut viser maintenant (vivants, Diversion, pas déjà gelé pour Gel). */
@@ -2052,7 +2184,12 @@ export class PlayerSession {
   /** Joueurs que Relais / Diversion peuvent désigner utilement (vivants, pas moi, pas celui qui jouerait de toute façon ensuite). */
   whoChoices(spellId: string): PlayerIndex[] {
     const next = this.nextAfterMe;
-    return this.aliveOpponents.filter((i) => (spellId === 'relay' || spellId === 'divert' ? i !== next : true));
+    return this.aliveOpponents.filter((i) => {
+      if ((spellId === 'relay' || spellId === 'divert') && i === next) return false;
+      // Équipes : Diversion n'oblige jamais à viser son coéquipier (elle serait sans effet)
+      if (spellId === 'divert' && next !== null && this.isTeammate(i, next)) return false;
+      return true;
+    });
   }
 
   /**
@@ -2124,7 +2261,7 @@ export class PlayerSession {
 
   private maybeStart(): void {
     const s = this.state;
-    if (s.me === 0 && s.launched && s.ready && s.firstPlayer === null && s.pieceSet && s.players.length >= 2 && this.othersReady) {
+    if (s.me === 0 && s.launched && s.ready && s.firstPlayer === null && s.pieceSet && s.players.length >= 2 && this.othersReady && this.modeFits) {
       s.firstPlayer = Math.min(this.playerCount - 1, Math.floor(this.random() * this.playerCount)) as PlayerIndex;
       this.send({ t: 'start', firstPlayer: s.firstPlayer }, 'all');
       this.emit({ type: 'started', firstPlayer: s.firstPlayer });
@@ -2203,13 +2340,16 @@ export class PlayerSession {
       check = { ok: false };
     }
     let eliminated = false;
-    if (check.ok && check.pieceId && !check.shield) eliminated = this.myPieces.every((p) => p.id === check.pieceId || sunk.has(p.id));
+    // Amiral : couler mon amiral m'élimine tout de suite (mes autres pièces ne comptent plus) ; tant qu'il flotte, je reste en jeu.
+    const admiral = this.admiral;
+    const admiralSunk = !!admiral && check.ok && !check.shield && check.pieceId === admiral;
+    if (check.ok && check.pieceId && !check.shield) eliminated = admiral ? admiralSunk : this.myPieces.every((p) => p.id === check.pieceId || sunk.has(p.id));
     return {
       n,
       by,
       target,
       action,
-      result: eliminated ? { kind: 'claim', ok: true, eliminated: true } : check.shield ? { kind: 'claim', ok: true, shield: true } : { kind: 'claim', ok: check.ok },
+      result: admiralSunk ? { kind: 'claim', ok: true, eliminated: true, admiral: true } : eliminated ? { kind: 'claim', ok: true, eliminated: true } : check.shield ? { kind: 'claim', ok: true, shield: true } : { kind: 'claim', ok: check.ok },
       secret: { hits: [], path: [], sunkId: check.ok && !check.shield ? check.pieceId : undefined, shieldId: check.shield ? check.pieceId : undefined },
     };
   }
@@ -2478,7 +2618,8 @@ export class PlayerSession {
     const s = this.state;
     const a = entry.action;
     if (a.kind !== 'spell') return;
-    if (a.spell === 'silenceall' && this.isAlive(s.me)) s.silenced = true;
+    // Silence général : tous les adversaires du lanceur (en Équipes, pas son coéquipier)
+    if (a.spell === 'silenceall' && this.isAlive(s.me) && !this.isTeammate(entry.by)) s.silenced = true;
   }
 
   // ---------- sorts ----------
@@ -2544,11 +2685,11 @@ export class PlayerSession {
     if ((def.minPlayers ?? 2) > this.playerCount) return `Ce sort demande au moins ${def.minPlayers} joueurs.`;
     if (minAliveFor(id) > this.alivePlayers.length) return `Ce sort n’a plus d’effet : il faut au moins ${minAliveFor(id)} joueurs encore en jeu.`;
     if (id === 'revive' && this.mySunk.size === 0) return 'Aucune de tes pièces n’est coulée.';
-    if (def.target === 'opp' && this.aliveOpponents.length === 0) return 'Plus personne à viser.';
+    if (def.target === 'opp' && this.aliveEnemies.length === 0) return 'Plus personne à viser.';
     if (id === 'freeze' && this.targetChoices('freeze').length === 0) return 'Le joueur que tu pourrais viser est déjà gelé.';
     if (id === 'front') {
       if (this.frontArmed) return 'Ton tir de face est déjà armé : tire.';
-      if (this.aliveOpponents.length === 0) return 'Plus personne à viser.';
+      if (this.aliveEnemies.length === 0) return 'Plus personne à viser.';
       if (s.gameMode === 'ammo' && ammoLeft(s.log, s.me, this.gridSize) < 1) return 'Pas assez de munitions : le tir de face compte pour 1 tir.';
     }
     if (id === 'insurance' && this.insuranceArmed) return 'Assurance déjà active.';

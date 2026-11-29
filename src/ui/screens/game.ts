@@ -6,7 +6,7 @@
 
 import { COLORS } from '../../config/pieces';
 import { RULES } from '../../config/rules';
-import { MODE_PARAMS, sunkBy } from '../../engine/modes';
+import { TEAMS, raceTargetFor, sunkBy, teamOf } from '../../engine';
 import {
   cellKey,
   cellLabel,
@@ -40,7 +40,7 @@ import { createPieceEditor, pieceName } from '../pieceEditor';
 import { gridSizeLabel, gridSizeSentence, setDetails, setSummary } from './settings';
 import { spellsTab } from './spells';
 import { sandboxTab } from './sandbox';
-import { modeBar, modeCard, shownTurns } from '../modeView';
+import { modeBar, modeCard, shownTurns, teamTag } from '../modeView';
 import { describeSpell, frontResultText, ghostNote, reflectText, shotEdges } from '../spellText';
 import { activeEffects, shotOverlays, spellOverlays } from '../spellVisual';
 import { clockBadge, timeoutNote } from '../turnClockView';
@@ -105,14 +105,16 @@ export function playerChip(session: PlayerSession, i: PlayerIndex, opts: { name?
   const dead = !session.isAlive(i);
   const off = !session.isOnline(i);
   const prof = session.profileOf(i);
-  const cls = ['pchip', me ? 'is-me' : '', dead ? 'is-dead' : '', off ? 'is-off' : '', opts.small ? 'small' : ''].filter(Boolean).join(' ');
+  const team = session.gameMode === 'teams' ? teamOf(i) : null; // Équipes : anneau de la couleur de l'équipe
+  const cls = ['pchip', me ? 'is-me' : '', dead ? 'is-dead' : '', off ? 'is-off' : '', opts.small ? 'small' : '', team === null ? '' : `team-${team}`].filter(Boolean).join(' ');
+  const teamText = team === null ? '' : ` · ${TEAMS[team].name}`;
   return h(
     'span',
     {
       class: cls,
-      title: `${name}${me ? ' (toi)' : ''}${dead ? ' · éliminé' : ''}${off ? ' · hors ligne' : ''}`,
+      title: `${name}${me ? ' (toi)' : ''}${teamText}${dead ? ' · éliminé' : ''}${off ? ' · hors ligne' : ''}`,
       // Sans le nom écrit à côté, la pastille garde un texte accessible.
-      ...(opts.name === false ? { role: 'img', 'aria-label': `${name}${me ? ' (toi)' : ''}${dead ? ', éliminé' : ''}${off ? ', hors ligne' : ''}` } : {}),
+      ...(opts.name === false ? { role: 'img', 'aria-label': `${name}${me ? ' (toi)' : ''}${team === null ? '' : `, ${TEAMS[team].name}`}${dead ? ', éliminé' : ''}${off ? ', hors ligne' : ''}` } : {}),
     },
     prof
       ? h('span', { class: 'pchip-dot has-av', style: { background: playerColor(i) }, html: miniAvatar(prof) })
@@ -171,7 +173,7 @@ export function turnSummary(e: TurnEntry, catalog: Catalog | null, session: Play
       e.result.ok
         ? e.result.shield
           ? h('span', { class: 'tag tag-ok' }, 'Bouclier touché')
-          : h('span', { class: 'tag tag-ok' }, e.result.eliminated ? 'coulée, éliminé !' : 'coulée')
+          : h('span', { class: 'tag tag-ok' }, e.result.admiral ? 'amiral coulé, éliminé !' : e.result.eliminated ? 'coulée, éliminé !' : 'coulée')
         : h('span', { class: 'tag tag-bad' }, 'ratée'),
     );
   }
@@ -575,7 +577,7 @@ export function renderReview(app: App, ctx: GameCtx, session: PlayerSession): HT
       modeCard(session),
       handicapNotice(session),
       h('div', { class: 'paper-card' }, setDetails(set)),
-      st.turnLimit ? h('p', { class: 'muted small' }, `Chrono par tour : ${turnLimitLabel(st.turnLimit)}. Si le temps est écoulé, le tour passe au joueur suivant.`) : null,
+      session.turnLimit ? h('p', { class: 'muted small' }, `Chrono par tour : ${turnLimitLabel(session.turnLimit)}${st.gameMode === 'blitz' ? ' (imposé par le Blitz)' : ''}. Si le temps est écoulé, le tour passe au joueur suivant.`) : null,
       refused ? h('p', { class: 'notice' }, 'Tu as refusé ce jeu. En attente d’une autre proposition…') : null,
     );
   }
@@ -598,10 +600,34 @@ export function renderReview(app: App, ctx: GameCtx, session: PlayerSession): HT
 
 // ---------- placement ----------
 
+/** Mode Amiral : choix secret du vaisseau amiral, au placement. */
+function admiralPicker(session: PlayerSession): HTMLElement | null {
+  if (session.gameMode !== 'admiral') return null;
+  const cat = session.myCatalog;
+  if (!cat) return null;
+  const current = session.admiral;
+  return h(
+    'section',
+    { class: 'paper-card admiral-pick' },
+    h('div', { class: 'card-label' }, h('span', { class: 'admiral-star', 'aria-hidden': 'true' }, '★'), ' Ton vaisseau amiral'),
+    h('p', { class: 'muted small' }, 'Choisis en secret la pièce qui te garde en jeu : si elle coule, tu es éliminé. Personne d’autre ne la connaît.'),
+    h(
+      'div',
+      { class: 'choices', role: 'group', 'aria-label': 'Vaisseau amiral' },
+      ...cat.pieces.map((p) =>
+        h('button', { class: 'btn btn-secondary btn-sm', type: 'button', 'aria-pressed': p.id === current ? 'true' : 'false', onclick: () => session.setAdmiral(p.id === current ? null : p.id) }, pieceName(p.id, cat)),
+      ),
+      h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => session.setAdmiral(session.randomAdmiral()) }, icon(ICONS.dice), 'Amiral au hasard'),
+    ),
+  );
+}
+
 export function renderPlacement(app: App, ctx: GameCtx, session: PlayerSession): HTMLElement {
   const cat = session.myCatalog!; // revanche avec désavantage : sans mes pièces retirées
   const placements = session.state.placement;
-  const complete = validatePlacement(placements, cat, { requireAll: true }).length === 0;
+  const placed = validatePlacement(placements, cat, { requireAll: true }).length === 0;
+  const needAdmiral = session.gameMode === 'admiral' && !session.admiralValid(session.admiral);
+  const complete = placed && !needAdmiral;
   const left = cat.pieces.length - placements.length;
   const editor = createPieceEditor({
     key: `place-${session.state.me}-${session.mySetHash}${session.handicap ? `-hc${session.handicap.p}.${session.handicap.ids.join(',')}` : ''}`,
@@ -660,6 +686,7 @@ export function renderPlacement(app: App, ctx: GameCtx, session: PlayerSession):
           'Tout retirer',
         ),
       ),
+      admiralPicker(session),
     ),
     h(
       'footer',
@@ -678,7 +705,7 @@ export function renderPlacement(app: App, ctx: GameCtx, session: PlayerSession):
           },
         },
         icon(ICONS.check),
-        complete ? 'Prêt' : `Place encore ${left} pièce${left > 1 ? 's' : ''}`,
+        complete ? 'Prêt' : !placed ? `Place encore ${left} pièce${left > 1 ? 's' : ''}` : 'Choisis ton amiral',
       ),
     ),
   );
@@ -776,7 +803,8 @@ function boardCard(app: App, session: PlayerSession, owner: PlayerIndex, mode: '
     edgeShades: shotShades(session, owner, mode === 'notes'),
   });
   const total = session.piecesOf(owner).length;
-  const info = dead ? 'éliminé' : session.gameMode === 'fog' ? `${sunk.placements.length} coulée${sunk.placements.length > 1 ? 's' : ''} par toi` : `${sunk.placements.length}/${total} coulée${sunk.placements.length > 1 ? 's' : ''}`;
+  const mate = session.isTeammate(owner) ? 'coéquipier · ' : ''; // Équipes : sa grille se regarde, elle ne se vise pas
+  const info = dead ? 'éliminé' : mate + (session.gameMode === 'fog' ? `${sunk.placements.length} coulée${sunk.placements.length > 1 ? 's' : ''} par toi` : `${sunk.placements.length}/${total} coulée${sunk.placements.length > 1 ? 's' : ''}`);
   return h(
     'button',
     {
@@ -1215,7 +1243,7 @@ function boardTab(app: App, session: PlayerSession): HTMLElement {
   const realSunk = session.mySunk;
   const pieces: BoardPiece[] = [...st.placement]
     .sort((a, b) => Number(realSunk.has(b.pieceId)) - Number(realSunk.has(a.pieceId)))
-    .map((p) => ({ ...p, style: sunk.has(p.pieceId) ? 'sunk' : 'normal', cracked: broken.has(p.pieceId) && !sunk.has(p.pieceId) }));
+    .map((p) => ({ ...p, style: sunk.has(p.pieceId) ? 'sunk' : 'normal', cracked: broken.has(p.pieceId) && !sunk.has(p.pieceId), admiral: p.pieceId === session.admiral }));
   const allPaths = viewed?.secret?.paths?.length ? viewed.secret.paths : viewed?.secret?.path?.length ? [viewed.secret.path] : [];
   const paths = allPaths.filter((p) => p.length).map((points) => ({ points }));
   const shades: EdgeShade[] = [];
@@ -1290,31 +1318,48 @@ export function renderOver(app: App, ctx: GameCtx, session: PlayerSession): HTML
   const st = session.state;
   const cat = session.catalog!;
   const winner = session.winner!;
-  const won = winner === st.me;
+  const won = session.isWinner(st.me); // Équipes : les deux joueurs de l'équipe gagnante
   playOverFx(session, won); // dernier tour, puis sons et confettis de victoire (une fois par partie)
   const multi = session.playerCount > 2;
   const mine = st.log.filter((e) => e.by === st.me);
   const shots = mine.filter((e) => e.action.kind === 'shot').length;
   const claimsOk = mine.filter((e) => e.result.kind === 'claim' && e.result.ok).length;
   const claimsBad = mine.filter((e) => e.result.kind === 'claim' && !e.result.ok).length;
-  const board = createBoard({ catalog: cat, gutter: 'labels', label: 'Mon plateau', pieces: st.placement.map((p) => ({ ...p, style: session.mySunk.has(p.pieceId) ? 'sunk' : 'normal', cracked: session.myShieldBroken.has(p.pieceId) && !session.mySunk.has(p.pieceId) })) });
-  const winnerName = ctx.mode === 'local' || multi ? session.nameOf(winner) : null;
+  const board = createBoard({ catalog: cat, gutter: 'labels', label: 'Mon plateau', pieces: st.placement.map((p) => ({ ...p, style: session.mySunk.has(p.pieceId) ? 'sunk' : 'normal', cracked: session.myShieldBroken.has(p.pieceId) && !session.mySunk.has(p.pieceId), admiral: p.pieceId === session.admiral })) });
+  const team = session.outcome.team; // Équipes 2 contre 2 : équipe gagnante
+  const winnerName = team !== undefined ? TEAMS[team].name : ctx.mode === 'local' || multi ? session.nameOf(winner) : null;
   const ranking = session.ranking;
   const hostHere = ctx.mode !== 'online' || st.me === 0;
   const reason = session.outcome.reason;
-  const scored = reason === 'race' || reason === 'ammo';
-  const who = won ? 'Tu as' : `${session.nameOf(winner)} a`;
+  const scored = reason === 'race' || reason === 'ammo' || reason === 'points';
+  const who = winner === st.me ? 'Tu as' : `${session.nameOf(winner)} a`;
+  const pts = (i: PlayerIndex) => session.pointsOf(i) ?? 0;
+  const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
+  const mates = (t: 0 | 1) => ranking.filter((i) => teamOf(i) === t).map((i) => (i === st.me ? 'toi' : session.nameOf(i))).join(' et ');
   const subtitle = reason === 'race'
-    ? `${who} coulé ${MODE_PARAMS.raceTarget} pièces en premier.`
+    ? `${who} coulé ${raceTargetFor(st.gameMode)} pièces en premier.`
     : reason === 'ammo'
       ? `Plus aucune munition : ${who} coulé le plus de pièces (${sunkBy(st.log, winner)}).`
-      : multi
-    ? won
-      ? 'Tu es le dernier à flot.'
-      : `${session.nameOf(winner)} est le dernier à flot.`
-    : won
-      ? 'Toutes les pièces adverses sont coulées.'
-      : `${session.nameOf(winner)} a coulé toutes ${ctx.mode === 'local' ? 'les pièces de ' + st.myName : 'tes pièces'}.`;
+      : reason === 'points'
+        ? `${session.alivePlayers.length <= 1 ? 'Un seul joueur à flot : les points décident.' : 'Tous les tours sont joués.'} ${who} le plus de points (${plural(pts(winner), 'point', 'points')}).`
+        : reason === 'team' && team !== undefined
+          ? `${TEAMS[team].name} gagne : ${mates(team)}.`
+          : multi
+            ? winner === st.me
+              ? 'Tu es le dernier à flot.'
+              : `${session.nameOf(winner)} est le dernier à flot.`
+            : winner === st.me
+              ? 'Toutes les pièces adverses sont coulées.'
+              : `${session.nameOf(winner)} a coulé toutes ${ctx.mode === 'local' ? 'les pièces de ' + st.myName : 'tes pièces'}.`;
+  const admiralNote = st.gameMode === 'admiral' && session.admiral ? `Ton vaisseau amiral : ${pieceName(session.admiral, cat)}${session.mySunk.has(session.admiral) ? ' (coulé)' : ' (à flot)'}.` : null;
+  const rankText = (i: PlayerIndex): string => {
+    const t = session.eliminatedTurn(i);
+    const out = t === null ? '' : `éliminé au coup ${t + 1}`;
+    if (reason === 'points') return [plural(pts(i), 'point', 'points'), out].filter(Boolean).join(' · ');
+    if (scored) return `${sunkBy(st.log, i)} coulée${sunkBy(st.log, i) > 1 ? 's' : ''}${out ? ` · ${out}` : ''}`;
+    if (team !== undefined) return teamOf(i) === team ? (out ? `gagnant · ${out}` : 'gagnant') : out;
+    return t === null ? 'vainqueur' : out;
+  };
   return h(
     'div',
     { class: 'screen game over' },
@@ -1327,6 +1372,7 @@ export function renderOver(app: App, ctx: GameCtx, session: PlayerSession): HTML
         icon3d(won ? 'trophy' : 'ship'),
         h('h1', null, winnerName && !won ? `${winnerName} gagne` : won ? 'Victoire' : 'Défaite'),
         h('p', null, subtitle),
+        admiralNote ? h('p', { class: 'small' }, admiralNote) : null,
       ),
       modeBar(session),
       handicapBar(session),
@@ -1334,10 +1380,7 @@ export function renderOver(app: App, ctx: GameCtx, session: PlayerSession): HTML
         ? h(
             'ol',
             { class: 'ranking' },
-            ...ranking.map((i, k) => {
-              const t = session.eliminatedTurn(i);
-              return h('li', { class: i === st.me ? 'is-me' : '' }, h('span', { class: 'rank' }, `${k + 1}.`), playerChip(session, i), h('span', { class: 'grow' }), h('span', { class: 'muted small' }, scored ? `${sunkBy(st.log, i)} coulée${sunkBy(st.log, i) > 1 ? 's' : ''}${t === null ? '' : ` · éliminé au coup ${t + 1}`}` : t === null ? 'vainqueur' : `éliminé au coup ${t + 1}`));
-            }),
+            ...ranking.map((i, k) => h('li', { class: i === st.me ? 'is-me' : '' }, h('span', { class: 'rank' }, `${k + 1}.`), playerChip(session, i), team !== undefined ? teamTag(teamOf(i), true) : null, h('span', { class: 'grow' }), h('span', { class: 'muted small' }, rankText(i)))),
           )
         : null,
       h(

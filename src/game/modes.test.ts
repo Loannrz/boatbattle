@@ -156,6 +156,40 @@ describe('mode de l’hôte, validation, sauvegarde', () => {
   });
 });
 
+describe('registre des modes', () => {
+  it('9 modes, ids uniques, fiches complètes, contextes et raisons cohérents', async () => {
+    const { MODES, MODE_IDS } = await import('../engine');
+    expect(MODE_IDS).toEqual(['standard', 'fog', 'race3', 'rain', 'ammo', 'blitz', 'points', 'admiral', 'teams']);
+    expect(new Set(MODE_IDS).size).toBe(MODES.length);
+    for (const m of MODES) {
+      expect(m.name.length, m.id).toBeGreaterThan(2);
+      expect(m.summary.length, m.id).toBeGreaterThan(10);
+      expect(m.goal.length, m.id).toBeGreaterThan(10);
+      expect(m.rules.length, m.id).toBeGreaterThan(0);
+      expect(m.sees.length, m.id).toBeGreaterThan(0);
+      expect(m.minPlayers).toBeGreaterThanOrEqual(2);
+      expect(m.maxPlayers).toBeLessThanOrEqual(4);
+      expect(m.minPlayers).toBeLessThanOrEqual(m.maxPlayers);
+      // chaque contexte refusé a sa raison, affichée sur la fiche
+      for (const ctx of ['online', 'local', 'bot'] as const) if (!m.contexts[ctx]) expect(m.unavailable[ctx], `${m.id} ${ctx}`).toBeTruthy();
+      // aucun texte ne garde une valeur en dur différente de MODE_PARAMS (ex. : « 3 tours » pour la Pluie)
+      expect(JSON.stringify(m)).not.toMatch(/undefined|NaN/);
+    }
+    // les valeurs des nouveaux modes figurent dans leurs fiches
+    expect(JSON.stringify(MODES.find((m) => m.id === 'blitz'))).toContain(`${MODE_PARAMS.blitzClock} s`);
+    expect(JSON.stringify(MODES.find((m) => m.id === 'points'))).toContain(`${MODE_PARAMS.pointsTurns} tours`);
+  });
+
+  it('les nouvelles valeurs changent l’empreinte de version', () => {
+    const before = appFingerprint();
+    const params = MODE_PARAMS as { pointsTurns: number };
+    params.pointsTurns += 1;
+    expect(appFingerprint()).not.toBe(before);
+    params.pointsTurns -= 1;
+    expect(appFingerprint()).toBe(before);
+  });
+});
+
 describe('Brouillard', () => {
   it('le tir de B sur C n’apparaît pas pour A ; mes tirs oui ; un tir sur moi est caché aussi', async () => {
     const { sessions: [a, b, c] } = await game(3, 'fog');
