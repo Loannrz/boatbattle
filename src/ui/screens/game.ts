@@ -148,6 +148,7 @@ export function turnSummary(e: TurnEntry, catalog: Catalog | null, session: Play
   }
   if (e.action.kind === 'shot' && e.result.kind === 'shot' && !e.result.reflected) {
     const same = sameEdge(e.action.edge, e.result.exit);
+    const warp = e.target === session.state.me ? e.secret?.warp : undefined; // Miroir truqué : moi seul connais la vraie sortie
     return h(
       'span',
       { class: 'turn-desc' },
@@ -156,6 +157,7 @@ export function turnSummary(e: TurnEntry, catalog: Catalog | null, session: Play
       same ? h('span', null, 'revient au départ') : h('span', null, 'ressort en ', h('strong', null, edgeLabel(e.result.exit))),
       ' · ',
       colorChips(e.result.colors, e.result.ghosts),
+      warp ? h('span', { class: 'tag tag-spell' }, `Miroir truqué : vraie sortie ${edgeLabel(warp.exit)}`) : null,
     );
   }
   if (e.action.kind === 'claim' && e.result.kind === 'claim') {
@@ -333,10 +335,13 @@ function shotsOn(session: PlayerSession, owner: PlayerIndex, onlyMine: boolean):
     if (e.target !== owner || e.by === owner) continue;
     if (onlyMine && e.by !== session.state.me) continue;
     if (session.gameMode === 'fog' && e.by !== session.state.me) continue; // Brouillard : seulement mes tirs
-    if (e.action.kind === 'shot' && e.result.kind === 'shot' && !e.result.reflected) groups.push({ by: e.by, shots: [{ edge: e.action.edge, exit: e.result.exit, dist: e.result.front?.dist }] });
+    // Miroir truqué : sur MA grille, je vois la vraie sortie (le tireur a lu la fausse)
+    const warp = e.target === session.state.me ? e.secret?.warp : undefined;
+    const exitOf = (i: number, announced: Edge) => (warp && warp.i === i ? warp.exit : announced);
+    if (e.action.kind === 'shot' && e.result.kind === 'shot' && !e.result.reflected) groups.push({ by: e.by, shots: [{ edge: e.action.edge, exit: exitOf(0, e.result.exit), dist: e.result.front?.dist }] });
     else if (e.action.kind === 'spell' && e.result.kind === 'spell' && e.result.shots && e.action.edges) {
       const edges = e.action.edges;
-      groups.push({ by: e.by, shots: e.result.shots.map((sh, i) => ({ edge: edges[i], exit: sh.exit })).filter((x) => x.edge) });
+      groups.push({ by: e.by, shots: e.result.shots.map((sh, i) => ({ edge: edges[i], exit: exitOf(i, sh.exit) })).filter((x) => x.edge) });
     }
   }
   return groups;

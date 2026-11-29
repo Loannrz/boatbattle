@@ -226,6 +226,16 @@ async function askParams(def: SpellDef, session: PlayerSession, target: PlayerIn
         return { edges: [e1, e2] };
       }
     }
+    case 'edge1': {
+      // Laser perçant, Télémètre : un laser, tiré par le bord choisi
+      const e = await pickEdge(def.name, size);
+      return e ? { edges: [e] } : null;
+    }
+    case 'edge': {
+      // Ricochets : un bord sondé, sans tirer
+      const e = await pickEdge(`${def.name} : bord sondé`, size);
+      return e ? { edge: e } : null;
+    }
     case 'run': {
       const count = def.count ?? 3;
       const side = await options<Side>(`${def.name} : quel côté ?`, SIDE_NAMES.map((s) => ({ label: s.label, value: s.side })));
@@ -291,7 +301,7 @@ async function playInner(app: App, session: PlayerSession, def: SpellDef): Promi
     params = await askParams(def, session, target);
     if (!params) return;
   }
-  const cost = def.id === 'freeze' || def.id === 'insurance' ? 'Ce sort ne prend pas ton tour.' : def.id === 'front' ? 'Ce sort ne prend pas ton tour : tu tires juste après. Si tu lances un autre sort ou déclares une pièce, l’effet est perdu.' : 'Lancer un sort remplace ton tir de ce tour.';
+  const cost = def.id === 'echo' ? `Ce sort ne prend pas ton tour. Sort récupéré : ${session.echoSpell ? spellDef(session.echoSpell)?.name ?? session.echoSpell : '?'}.` : def.id === 'freeze' || def.id === 'insurance' ? 'Ce sort ne prend pas ton tour.' : def.id === 'front' ? 'Ce sort ne prend pas ton tour : tu tires juste après. Si tu lances un autre sort ou déclares une pièce, l’effet est perdu.' : 'Lancer un sort remplace ton tir de ce tour.';
   const onWhom = target !== null && session.playerCount > 2 ? ` Cible : ${session.nameOf(target)}.` : '';
   const ok = await confirmBox(`Lancer « ${def.name} » ?`, `${def.desc}${onWhom} ${cost}`, 'Lancer');
   if (!ok) return;
@@ -353,7 +363,7 @@ export function spellsTab(app: App, session: PlayerSession): HTMLElement {
     'div',
     { class: 'tab-content' },
     h('h2', { class: 'screen-title' }, 'Sorts', h('span', { class: 'count' }, `${st.spells.length} en réserve`)),
-    h('p', { class: 'muted small' }, rules.length ? `Tu gagnes ${rules.join(' et ')}. Lancer un sort remplace ton tir (sauf Gel et Tir de face).${multi ? ' Un sort qui vise un joueur te demande d’abord qui viser ; « privé » : seuls toi et la cible en voyez le détail.' : ''}` : 'Aucun sort n’est distribué automatiquement dans cette partie.'),
+    h('p', { class: 'muted small' }, rules.length ? `Tu gagnes ${rules.join(' et ')}. Lancer un sort remplace ton tir (sauf Gel, Tir de face, Assurance et Écho).${multi ? ' Un sort qui vise un joueur te demande d’abord qui viser ; « privé » : seuls toi et la cible en voyez le détail.' : ''}` : 'Aucun sort n’est distribué automatiquement dans cette partie.'),
     st.silenced ? h('p', { class: 'notice' }, 'Réduit au silence : tu ne peux pas lancer de sort à ce tour.') : null,
     session.forcedTarget !== null ? h('p', { class: 'notice' }, `Diversion : tes sorts qui visent un joueur doivent viser ${session.nameOf(session.forcedTarget)}.`) : null,
     !canAct && mine.length ? h('p', { class: 'muted small' }, 'Tu pourras lancer tes sorts à ton tour.') : null,

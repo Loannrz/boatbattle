@@ -1176,7 +1176,8 @@ export function describeTurn(e: TurnEntry, session?: PlayerSession): string {
     const where = sameEdge(e.action.edge, e.result.exit) ? 'revient au départ' : `ressort en ${edgeLabel(e.result.exit)}`;
     const hit = e.result.colors.length ? `touché ${e.result.colors.map((c) => COLORS[c]?.name ?? c).join(', ')}` : 'rien touché';
     const ghost = ghostNote(e.result.ghosts);
-    return `tir ${edgeLabel(e.action.edge)}, ${where}, ${hit}${ghost ? `, ${ghost}` : ''}.`;
+    const warp = session && e.target === session.state.me ? e.secret?.warp : undefined; // Miroir truqué : la vraie sortie, pour moi seul
+    return `tir ${edgeLabel(e.action.edge)}, ${where}, ${hit}${ghost ? `, ${ghost}` : ''}.${warp ? ` Miroir truqué : vraie sortie ${edgeLabel(warp.exit)}.` : ''}`;
   }
   if (e.result.kind === 'claim') {
     if (!e.result.ok) {

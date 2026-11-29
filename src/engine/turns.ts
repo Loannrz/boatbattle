@@ -16,6 +16,7 @@
  *   · Diversion (divert) : le joueur suivant doit viser le joueur désigné (voir forcedTargetAt).
  *   · Assurance (insurance) : ne prend pas le tour ; la prochaine déclaration fausse du lanceur
  *     (y compris une juste refusée par Camouflage) ne lui fait pas perdre le tour (voir insuranceArmedAt).
+ *   · Écho (echo) : ne prend pas le tour ; le lanceur récupère son dernier sort et rejoue.
  * - Tour passé (action `pass`, chrono écoulé) : un tour ordinaire pour la rotation, sans aucun effet
  *   sur une grille. Il avance donc la main exactement comme un tir : Gel, Saut, Double saut, Relais et
  *   Inversion en attente s'appliquent à la suite. Une obligation de Diversion qui pesait sur le joueur
@@ -36,8 +37,8 @@ export interface TurnLike {
   result: { kind: string; ok?: boolean; spell?: string; eliminated?: boolean };
 }
 
-/** Sort qui ne prend pas le tour de son lanceur (Gel, Tir de face) : il rejoue juste après. */
-export const keepsTurn = (e: Pick<TurnLike, 'result'>): boolean => e.result.kind === 'spell' && (e.result.spell === 'freeze' || e.result.spell === 'front' || e.result.spell === 'insurance');
+/** Sort qui ne prend pas le tour de son lanceur (Gel, Tir de face, Assurance, Écho) : il rejoue juste après. */
+export const keepsTurn = (e: Pick<TurnLike, 'result'>): boolean => e.result.kind === 'spell' && (e.result.spell === 'freeze' || e.result.spell === 'front' || e.result.spell === 'insurance' || e.result.spell === 'echo');
 
 /**
  * Assurance armée pour `by` avant le tour `n` : il a lancé Assurance et aucune déclaration fausse de
@@ -159,6 +160,8 @@ export function orderAt(first: PlayerIndex, log: readonly TurnLike[], n: number,
         case 'insurance':
           insured.add(e.by);
           continue; // Assurance : ne prend pas le tour
+        case 'echo':
+          continue; // Écho : ne prend pas le tour (le lanceur rejoue, son dernier sort revenu en réserve)
         case 'skip':
           skips += 1;
           break;

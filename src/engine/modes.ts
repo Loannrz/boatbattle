@@ -223,6 +223,7 @@ export function laserCostOfSpell(id: string): number {
   const d = SPELLS.find((s) => s.id === id);
   if (!d) return 0;
   if (d.param === 'edge2') return 2;
+  if (d.param === 'edge1') return 1; // Laser perçant, Télémètre : un laser
   if (d.param === 'run') return d.count ?? 3;
   return 0;
 }

@@ -54,6 +54,12 @@ import {
   spellDef,
   traceLaser,
   traceFront,
+  tracePierce,
+  pathLength,
+  oppositeEdge,
+  sameEdge,
+  mirrorCells,
+  lastSpellTurnAt,
   frontArmedAt,
   validatePlacement,
   zoneCells,
@@ -128,6 +134,8 @@ export interface TurnEntry extends PublicTurn {
     sunkId?: string;
     /** Pièce blindée dont le bouclier vient d'être brisé (déclaration juste, pièce pas coulée). */
     shieldId?: string;
+    /** Miroir truqué : le laser n° `i` de ce tour a annoncé une fausse sortie ; `exit` est la vraie (connue de moi seul). */
+    warp?: { i: number; exit: Edge };
   };
   /**
    * Renvoi, chez le lanceur du Renvoi (cible du tour) : résultat privé du tir renvoyé sur la grille du
@@ -249,7 +257,7 @@ export interface PlayerState {
   /** Un sort Silence m'empêche de lancer un sort jusqu'à ma prochaine action. */
   silenced: boolean;
   /** Effets en attente sur le prochain tir reçu. */
-  fx: { fog: boolean; decoy: boolean; camouflage?: boolean; counterspy?: boolean; reflect?: boolean };
+  fx: { fog: boolean; decoy: boolean; camouflage?: boolean; counterspy?: boolean; reflect?: boolean; warp?: boolean };
   /** Mode test (bac à sable local) : jamais sauvegardé ni enregistré ; le robot peut passer son tour. */
   sandbox?: boolean;
   /** Mes pièces ressuscitées (n = numéro du tour où j'ai lancé le sort). */
@@ -367,6 +375,23 @@ function shotResult(shot: { exit: Edge; colors: string[]; ghosts?: number; front
   const out: Extract<Result, { kind: 'shot'; exit: Edge }> = shot.ghosts ? { kind: 'shot', exit: shot.exit, colors: shot.colors, ghosts: shot.ghosts } : { kind: 'shot', exit: shot.exit, colors: shot.colors };
   if (shot.front !== undefined) out.front = shot.front; // Tir de face : null = rien touché
   return out;
+}
+
+/**
+ * Résultat factice, de la bonne forme, pour vérifier une action reçue AVANT de la calculer (turnError).
+ * Il porte les champs obligatoires de chaque sort ; le vrai contenu est contrôlé par le lanceur.
+ */
+function probeResult(action: Action): Result {
+  if (action.kind === 'shot') return { kind: 'shot', exit: { side: 'top', index: 0 }, colors: [] };
+  if (action.kind === 'claim') return { kind: 'claim', ok: false };
+  if (action.kind === 'pass') return { kind: 'pass' };
+  const spell = action.spell;
+  if (spell === 'snitch') return { kind: 'spell', spell, last: null };
+  if (spell === 'mirrors' || spell === 'bounce') return { kind: 'spell', spell, count: 0 };
+  if ((spell === 'pierce' || spell === 'range') && action.edges?.length === 1) {
+    return { kind: 'spell', spell, shots: [{ exit: oppositeEdge(action.edges[0]), colors: [], ...(spell === 'range' ? { len: 0 } : {}) }] };
+  }
+  return { kind: 'spell', spell };
 }
 
 function isOwnAction(a: Action): boolean {
@@ -1529,6 +1554,21 @@ export class PlayerSession {
     return insuranceArmedAt(s.log, s.log.length, s.me);
   }
 
+  /**
+   * Écho : le sort qu'il me rendrait maintenant, c'est-à-dire le dernier sort que j'ai lancé dans la partie
+   * (hors Écho et tour passé ; un sort secret est lu dans mon journal privé). null s'il n'y en a pas, ou si
+   * son nom est perdu (ancienne sauvegarde).
+   */
+  get echoSpell(): string | null {
+    const s = this.state;
+    const n = lastSpellTurnAt(s.log, s.log.length, s.me);
+    if (n === null) return null;
+    const a = s.log[n]?.action;
+    if (!a || a.kind !== 'spell') return null;
+    const id = a.spell === 'self' ? s.selfLog[String(n)] : a.spell;
+    return id && id !== 'echo' && spellDef(id) ? id : null;
+  }
+
   /** Mon tir de face est-il armé (Tir de face lancé juste avant, dans ce tour) ? */
   get frontArmed(): boolean {
     const s = this.state;
@@ -1959,6 +1999,7 @@ export class PlayerSession {
       if (def.id === 'freeze' && this.frozenAt(n).includes(turn.target)) return 'joueur déjà gelé';
       if (def.id === 'front' && frontArmedAt(s.log, n, turn.by)) return 'Tir de face déjà armé';
       if (def.id === 'insurance' && insuranceArmedAt(s.log, n, turn.by)) return 'Assurance déjà active';
+      if (def.id === 'echo' && lastSpellTurnAt(s.log, n, turn.by) === null) return 'Écho sans sort lancé avant';
       if (def.param === 'player') {
         const who = turn.action.who;
         if (who === undefined || who === turn.by || who >= this.playerCount || !alive.includes(who)) return 'joueur désigné invalide';
@@ -2124,7 +2165,7 @@ export class PlayerSession {
     if (this.phase !== 'playing') return;
     if (action.kind === 'pass') return; // un tour passé n'est jamais une action à résoudre
     if (action.kind === 'spell' && (action.spell === 'hidden' || action.spell === 'self')) return; // jamais une action à résoudre
-    const probe: PublicTurn = { n, by: from, target: s.me, action, result: action.kind === 'shot' ? { kind: 'shot', exit: { side: 'top', index: 0 }, colors: [] } : action.kind === 'claim' ? { kind: 'claim', ok: false } : { kind: 'spell', spell: action.spell, ...(action.spell === 'snitch' ? { last: null } : {}) } }; // sonde de forme : le vrai `last` est contrôlé par le lanceur
+    const probe: PublicTurn = { n, by: from, target: s.me, action, result: probeResult(action) };
     const err = this.turnError(probe);
     if (err) {
       this.emit({ type: 'error', message: `Action refusée de ${this.nameOf(from)} (${err}).` });
@@ -2148,8 +2189,12 @@ export class PlayerSession {
     if (action.kind === 'pass') return { n, by, target: by, action, result: { kind: 'pass' } };
     if (action.kind === 'shot' && this.takeReflect(action)) return { n, by, target, action, result: { kind: 'shot', reflected: true } }; // Renvoi (tirs multiples : resolveSpell)
     if (action.kind === 'shot') {
-      const shot = action.front ? this.fireFront(action.edge, sunk) : this.fire([action.edge], sunk);
-      return { n, by, target, action, result: shotResult(shot.shots[0]), secret: { hits: shot.hits, path: shot.paths[0], paths: shot.paths } };
+      if (action.front) {
+        const shot = this.fireFront(action.edge, sunk);
+        return { n, by, target, action, result: shotResult(shot.shots[0]), secret: { hits: shot.hits, path: shot.paths[0], paths: shot.paths } };
+      }
+      const shot = this.fire([action.edge], sunk);
+      return { n, by, target, action, result: shotResult(shot.shots[0]), secret: { hits: shot.hits, path: shot.paths[0], paths: shot.paths, ...(shot.warped ? { warp: shot.warped } : {}) } };
     }
     if (action.kind === 'spell') return this.resolveSpell(n, by, action, sunk);
     let check = checkClaim(s.placement, sunk, action.claim, cat, RULES, this.myShieldBroken);
@@ -2169,7 +2214,12 @@ export class PlayerSession {
     };
   }
 
-  /** Un ou plusieurs tirs sur mon plateau, avec les effets Brume (grille vue comme vide) et Leurre. */
+  /**
+   * Un ou plusieurs tirs sur mon plateau, avec les effets Brume (grille vue comme vide), Leurre (fausse
+   * couleur sur le premier laser) et Miroir truqué (fausse sortie, vraisemblable, sur le premier laser qui
+   * annonce une couleur : sans couleur, le laser est allé tout droit et une autre sortie trahirait la ruse,
+   * l'effet reste donc armé ; voir fakeExit).
+   */
   private fire(edges: Edge[], sunk: Set<string>) {
     const s = this.state;
     const cat = this.catalog!;
@@ -2180,18 +2230,84 @@ export class PlayerSession {
     const shots: { exit: Edge; colors: string[]; ghosts?: number }[] = [];
     const paths: { x: number; y: number }[][] = [];
     const hits: string[] = [];
+    let warped: { i: number; exit: Edge } | undefined;
     edges.forEach((edge, i) => {
       const res = traceLaser(grid, edge);
       let colors = res.hits.map((id) => pieceDef(id, cat)?.color).filter((c): c is string => !!c);
       if (fx.decoy && i === 0 && palette.length) colors = [...colors, palette[Math.floor(this.random() * palette.length)]];
+      let exit = res.exit;
+      const fake = fx.warp && !warped && colors.length ? this.fakeExit(edge, res.exit, colors, cat) : null;
+      if (fake) {
+        exit = fake;
+        warped = { i, exit: res.exit };
+      }
       // Fantômes traversés : seulement leur nombre, jamais leur couleur. Sous Brume la grille est vide : rien.
-      shots.push(res.ghosts.length ? { exit: res.exit, colors, ghosts: res.ghosts.length } : { exit: res.exit, colors });
+      shots.push(res.ghosts.length ? { exit, colors, ghosts: res.ghosts.length } : { exit, colors });
       paths.push(res.path);
       hits.push(...res.hits);
     });
     fx.fog = false;
     fx.decoy = false;
-    return { shots, paths, hits };
+    if (warped) fx.warp = false;
+    return { shots, paths, hits, warped };
+  }
+
+  /**
+   * Miroir truqué : fausse sortie tirée au hasard, autre que la vraie, et VRAISEMBLABLE pour ce qui est
+   * annoncé (sinon null : l'effet reste armé). Une seule couleur = une seule pièce touchée (une pièce n'est
+   * annoncée qu'une fois) : le laser a pu revenir au départ (face plate) ou partir sur un côté
+   * perpendiculaire (miroir), pas ressortir en face ni ailleurs sur son côté d'entrée ; et si aucune de mes
+   * pièces de cette couleur n'a de demi-case, seul le retour au départ est possible : pas de mensonge. Avec
+   * deux couleurs ou plus, tout bord est possible.
+   */
+  private fakeExit(entry: Edge, real: Edge, colors: string[], cat: Catalog): Edge | null {
+    const all: Edge[] = [];
+    let sides: readonly Edge['side'][] = ['top', 'bottom', 'left', 'right'];
+    if (colors.length === 1) {
+      const mirrored = this.myPieces.some((p) => p.color === colors[0] && !!cat.shapes[p.shape]?.parts.some((x) => x.corner));
+      if (!mirrored) return null;
+      sides = entry.side === 'top' || entry.side === 'bottom' ? ['left', 'right'] : ['top', 'bottom'];
+      all.push(entry);
+    }
+    for (const side of sides) for (let index = 0; index < cat.size; index++) all.push({ side, index });
+    const options = all.filter((e) => !sameEdge(e, real));
+    return options.length ? options[Math.min(options.length - 1, Math.floor(this.random() * options.length))] : null;
+  }
+
+  /** Grille vue par un tir spécial (Tir de face, Laser perçant, Télémètre) : Brume = grille vide, et elle est consommée. */
+  private shotGrid(sunk: Set<string>) {
+    const s = this.state;
+    const cat = this.catalog!;
+    const grid = s.fx.fog ? buildGrid([], cat) : buildGrid(s.placement, cat, RULES.sunkPiecesAreRemoved ? sunk : new Set<string>());
+    s.fx.fog = false;
+    return grid;
+  }
+
+  /**
+   * Laser perçant sur mon plateau : tout droit d'un bord à l'autre, couleurs des pièces traversées dans
+   * l'ordre (voir tracePierce). Brume : grille vide, rien d'annoncé (consommée). Leurre et Miroir truqué :
+   * sans effet (une fausse couleur fausserait l'ordre, une fausse sortie se verrait) et conservés.
+   */
+  private firePierce(edge: Edge, sunk: Set<string>) {
+    const cat = this.catalog!;
+    const res = tracePierce(this.shotGrid(sunk), edge);
+    const colors = res.hits.map((id) => pieceDef(id, cat)?.color).filter((c): c is string => !!c);
+    const shot: ShotOutcome = res.ghosts.length ? { exit: res.exit, colors, ghosts: res.ghosts.length } : { exit: res.exit, colors };
+    return { shots: [shot], paths: [res.path], hits: res.hits };
+  }
+
+  /**
+   * Télémètre sur mon plateau : un tir ordinaire (traceLaser) qui annonce en plus la longueur du trajet
+   * (pathLength). Brume : grille vide (consommée). Leurre et Miroir truqué : sans effet (une fausse couleur
+   * ou une fausse sortie pourrait contredire la longueur) et conservés.
+   */
+  private fireRange(edge: Edge, sunk: Set<string>) {
+    const cat = this.catalog!;
+    const res = traceLaser(this.shotGrid(sunk), edge);
+    const colors = res.hits.map((id) => pieceDef(id, cat)?.color).filter((c): c is string => !!c);
+    const len = pathLength(res.path);
+    const shot: ShotOutcome = res.ghosts.length ? { exit: res.exit, colors, ghosts: res.ghosts.length, len } : { exit: res.exit, colors, len };
+    return { shots: [shot], paths: [res.path], hits: res.hits };
   }
 
   /**
@@ -2299,8 +2415,20 @@ export class PlayerSession {
       case 'rafale': {
         if (this.takeReflect(a)) return done({ reflected: true });
         const shot = this.fire(a.edges ?? [], sunk);
+        return done({ shots: shot.shots }, { hits: shot.hits, path: shot.paths[0] ?? [], paths: shot.paths, ...(shot.warped ? { warp: shot.warped } : {}) });
+      }
+      case 'pierce':
+      case 'range': {
+        if (this.takeReflect(a)) return done({ reflected: true });
+        const edge = (a.edges ?? [])[0];
+        const shot = a.spell === 'pierce' ? this.firePierce(edge, sunk) : this.fireRange(edge, sunk);
         return done({ shots: shot.shots }, { hits: shot.hits, path: shot.paths[0] ?? [], paths: shot.paths });
       }
+      case 'mirrors':
+        return done({ count: mirrorCells(grid, lineCells(a.axis ?? 'row', a.index ?? 0, size)).length });
+      case 'bounce':
+        // Ce n'est pas un tir : la vraie grille (ni Brume, ni Leurre, ni Renvoi), tous les contacts du laser
+        return done({ count: a.edge ? traceLaser(grid, a.edge).events.length : 0 });
       case 'loupe':
         return done({ cells: blockCells(a.r ?? 0, a.c ?? 0, size).map((cell) => ({ ...cell, color: cellColor(grid, cat, cell) })) });
       case 'histo': {
@@ -2424,6 +2552,7 @@ export class PlayerSession {
       if (s.gameMode === 'ammo' && ammoLeft(s.log, s.me, this.gridSize) < 1) return 'Pas assez de munitions : le tir de face compte pour 1 tir.';
     }
     if (id === 'insurance' && this.insuranceArmed) return 'Assurance déjà active.';
+    if (id === 'echo' && !this.echoSpell) return lastSpellTurnAt(s.log, s.log.length, s.me) === null ? 'Tu n’as encore lancé aucun sort dans cette partie.' : 'Ton dernier sort est inconnu de ce téléphone : rien à récupérer.';
     if (def.param === 'player' && this.whoChoices(id).length === 0) return 'Aucun joueur à désigner utilement.';
     if (s.gameMode === 'ammo' && laserCostOfSpell(id) > ammoLeft(s.log, s.me, this.gridSize)) return `Pas assez de munitions : ce sort tire ${laserCostOfSpell(id)} lasers.`;
     return null;
@@ -2443,10 +2572,16 @@ export class PlayerSession {
     let reviveId: string | null = null;
     let newSpot: Placement | null = null;
     let shuffled: Placement[] | null = null;
+    let echoed: string | null = null;
     const to: PlayerIndex = def.target === 'opp' ? (target ?? this.targetChoices(id)[0] ?? this.opp) : s.me;
     if (def.target === 'opp' && (this.targetBlocked(to) || (id === 'freeze' && this.isFrozen(to)))) return false;
     if (def.target === 'self') {
       action = { kind: 'spell', spell: 'self' };
+    } else if (id === 'echo') {
+      // Écho public : tout le monde voit l'Écho, personne ne sait quel sort revient dans ma réserve.
+      echoed = this.echoSpell;
+      if (!echoed) return false;
+      action = { kind: 'spell', spell: 'echo' };
     } else if (id === 'shuffle') {
       // Tempête publique : au plus 3 de mes pièces VIVANTES partent au hasard (rotation comprise) ;
       // les coulées restent coulées. Les autres ne voient que le nombre de pièces déplacées.
@@ -2498,6 +2633,10 @@ export class PlayerSession {
       if (!added) return false;
     }
     s.spells.splice(s.spells.indexOf(id), 1);
+    if (echoed) {
+      s.spells.push(echoed);
+      s.selfLog[String(n)] = echoed; // journal privé : quel sort l'Écho a rendu (jamais envoyé)
+    }
     if (added) s.placement = [...s.placement, added];
     if (shuffled) {
       const movedPlaced = shuffled;
@@ -2599,6 +2738,10 @@ export class PlayerSession {
         // Comme Brume : le relancer pendant qu'il est armé est permis, mais ne cumule pas.
         s.fx.reflect = true;
         return true;
+      case 'warp':
+        // Miroir truqué : comme Leurre, relancé pendant qu'il est armé, il ne cumule pas.
+        s.fx.warp = true;
+        return true;
     }
     return false;
   }
@@ -2642,6 +2785,8 @@ export class PlayerSession {
     const sunk = this.mySunk;
     let shots: ShotOutcome[];
     if (a.kind === 'shot') shots = (a.front ? this.fireFront(a.edge, sunk) : this.fire([a.edge], sunk)).shots;
+    else if (a.kind === 'spell' && a.spell === 'pierce' && a.edges?.length === 1) shots = this.firePierce(a.edges[0], sunk).shots;
+    else if (a.kind === 'spell' && a.spell === 'range' && a.edges?.length === 1) shots = this.fireRange(a.edges[0], sunk).shots;
     else if (a.kind === 'spell' && a.edges?.length) shots = this.fire(a.edges, sunk).shots;
     else return;
     entry.reflectOut = shots.map((x) => ({ ...x }));
@@ -2682,6 +2827,10 @@ export class PlayerSession {
     if (shots.length !== lasers) return 'nombre de résultats différent du nombre de lasers';
     const front = a.kind === 'shot' && a.front === true;
     if (shots.some((x) => (x.front !== undefined) !== front)) return front ? 'Tir de face sans couleur ni distance' : 'résultat de face pour un tir ordinaire';
+    const spell = a.kind === 'spell' ? a.spell : '';
+    if (shots.some((x) => (x.len !== undefined) !== (spell === 'range'))) return spell === 'range' ? 'Télémètre sans longueur' : 'longueur pour un tir sans Télémètre';
+    if (spell === 'pierce' && a.kind === 'spell' && a.edges && !sameEdge(shots[0].exit, oppositeEdge(a.edges[0]))) return 'Laser perçant qui ne ressort pas en face';
+    if (spell === 'pierce' && shots[0].colors.length > this.gridSize) return 'trop de pièces pour une ligne';
     const palette = new Set((this.catalog?.pieces ?? []).map((p) => p.color));
     if (shots.some((x) => x.colors.some((c) => !palette.has(c)) || (x.front && !palette.has(x.front.color)))) return 'couleur absente du jeu';
     if (e.reflectIn && JSON.stringify(e.reflectIn) !== JSON.stringify(shots)) return 'résultat différent du premier reçu';

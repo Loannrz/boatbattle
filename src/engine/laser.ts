@@ -189,3 +189,63 @@ export function frontCell(edge: Edge, dist: number, size: number): { r: number; 
   const { cell, dir } = entryOf(edge, size);
   return { r: cell.r + DELTA[dir].r * (dist - 1), c: cell.c + DELTA[dir].c * (dist - 1) };
 }
+
+// ---------------------------------------------------------------------------
+// LASER PERÇANT (sort « pierce ») : le laser part du bord choisi en ligne droite
+// et TRAVERSE toute la grille sans jamais rebondir ni être dévié (cases pleines et
+// demi-cases miroirs comprises). Il ressort toujours par le bord d'en face. Le
+// résultat donne, dans l'ordre de passage, les pièces traversées (chacune une
+// fois, à sa première case). Les pièces FANTÔMES restent invisibles : comme pour
+// traceLaser, on note seulement leur passage. La grille fournie est déjà filtrée
+// par l'appelant (pièces coulées retirées, Brume = grille vide).
+// ---------------------------------------------------------------------------
+
+export interface PierceResult {
+  /** Pièces traversées, dans l'ordre (chacune une fois). Jamais les fantômes. */
+  hits: string[];
+  /** Bord de sortie : toujours celui d'en face. */
+  exit: Edge;
+  /** Pièces fantômes traversées (chacune une fois, dans l'ordre). */
+  ghosts: string[];
+  /** Trajet pour l'affichage : une ligne droite d'un bord à l'autre. */
+  path: { x: number; y: number }[];
+}
+
+export function tracePierce(grid: Grid, entry: Edge): PierceResult {
+  const size = grid.length;
+  const start = entryOf(entry, size);
+  const dir = start.dir;
+  let { r, c } = start.cell;
+  const path = [sidePoint(r, c, OPPOSITE[dir])];
+  const hits: string[] = [];
+  const ghosts: string[] = [];
+  while (inBounds({ r, c }, size)) {
+    const occ = grid[r][c];
+    if (occ && occ.ghost) {
+      if (!ghosts.includes(occ.pieceId)) ghosts.push(occ.pieceId);
+    } else if (occ && !hits.includes(occ.pieceId)) hits.push(occ.pieceId);
+    r += DELTA[dir].r;
+    c += DELTA[dir].c;
+  }
+  const back = OPPOSITE[dir];
+  path.push(sidePoint(r + DELTA[back].r, c + DELTA[back].c, dir));
+  return { hits, exit: edgeOfExit({ r, c }, size), ghosts, path };
+}
+
+/**
+ * Longueur d'un trajet de laser (sort Télémètre), en cases traversées : une case traversée deux fois
+ * compte deux fois, une face plate renvoie le laser sans qu'il entre dans la case, une demi-case
+ * miroir compte pour une case (le laser y entre, tourne au milieu et ressort). Les segments du trajet
+ * sont horizontaux ou verticaux : la longueur est la somme de leurs longueurs, en unités de case.
+ */
+export function pathLength(path: readonly { x: number; y: number }[]): number {
+  let len = 0;
+  for (let i = 1; i < path.length; i++) len += Math.abs(path[i].x - path[i - 1].x) + Math.abs(path[i].y - path[i - 1].y);
+  return Math.round(len);
+}
+
+/** Bord d'en face (sortie d'un laser qui traverse tout droit). */
+export function oppositeEdge(edge: Edge): Edge {
+  const side = edge.side === 'top' ? 'bottom' : edge.side === 'bottom' ? 'top' : edge.side === 'left' ? 'right' : 'left';
+  return { side, index: edge.index };
+}

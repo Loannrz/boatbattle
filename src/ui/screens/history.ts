@@ -83,10 +83,13 @@ function shadesAt(g: HistGame, owner: PlayerIndex, k: number): EdgeShade[] {
     if (!shotKnown(g, e)) return; // Brouillard : seulement mes tirs
     const color = multi && !fog && !(g.mode !== 'local' && e.by === g.me) ? playerColor(e.by) : undefined; // Brouillard : pas d'auteur
     const shots: { edge: Edge; exit: Edge; dist?: number }[] = [];
-    if (e.action.kind === 'shot' && e.result.kind === 'shot' && !e.result.reflected) shots.push({ edge: e.action.edge, exit: e.result.exit, dist: e.result.front?.dist });
+    // Miroir truqué : la grille de `owner` est connue de ce téléphone, on montre la vraie sortie
+    const w = g.views[String(owner)]?.sec[String(e.n)]?.w;
+    const exitOf = (j: number, announced: Edge) => (w && w.i === j ? w.x : announced);
+    if (e.action.kind === 'shot' && e.result.kind === 'shot' && !e.result.reflected) shots.push({ edge: e.action.edge, exit: exitOf(0, e.result.exit), dist: e.result.front?.dist });
     else if (e.action.kind === 'spell' && e.result.kind === 'spell' && e.result.shots && e.action.edges) {
       const edges = e.action.edges;
-      e.result.shots.forEach((sh, j) => edges[j] && shots.push({ edge: edges[j], exit: sh.exit }));
+      e.result.shots.forEach((sh, j) => edges[j] && shots.push({ edge: edges[j], exit: exitOf(j, sh.exit) }));
     }
     for (const { edge, exit, dist } of shots) {
       if (dist) out.push({ edge, kind: last ? 'front-last' : 'front', dist, color });
