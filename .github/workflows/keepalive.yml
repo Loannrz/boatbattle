@@ -1,0 +1,32 @@
+# Garde le projet Supabase gratuit éveillé : un projet sans activité pendant 7 jours est mis en pause,
+# et les parties en ligne s'arrêtent jusqu'à « Resume project » dans le tableau de bord.
+# Toutes les 3 jours, ce job interroge l'API du projet avec la clé PUBLIQUE (variables du dépôt, les mêmes
+# que pour la publication). Gratuit : GitHub Actions ne coûte rien sur un dépôt public.
+# Si la table facultative « keepalive » existe (voir README, « À savoir sur le plan gratuit »), la requête
+# lit aussi la base, ce qui compte à coup sûr comme une activité.
+name: Garder Supabase éveillé
+
+on:
+  schedule:
+    - cron: '17 6 */3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Interroger le projet Supabase
+        env:
+          URL: ${{ vars.VITE_SUPABASE_URL }}
+          KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "Variables VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY absentes : rien à faire."; exit 0; fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $KEY" "$URL/rest/v1/keepalive?select=id&limit=1")
+          echo "Table keepalive : HTTP $code"
+          code2=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $KEY" "$URL/rest/v1/")
+          echo "API REST : HTTP $code2"
+          # Un projet en pause ne répond plus (5xx ou 540) : on le signale par un échec visible dans l'onglet Actions.
+          case "$code2" in 2*|4*) exit 0 ;; *) echo "Le projet ne répond pas : il est peut-être en pause."; exit 1 ;; esac

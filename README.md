@@ -122,6 +122,15 @@ Repli **Metered** : sans secrets Cloudflare, la fonction utilise `METERED_DOMAIN
 ### À savoir sur le plan gratuit de Supabase
 
 - **Pause** : un projet gratuit peu actif pendant 7 jours est mis en pause (un e-mail prévient). Les parties en ligne s'arrêtent alors (l'accueil affiche « Parties en ligne injoignables ») jusqu'à **Resume project** dans le tableau de bord. La doc parle d'activité de la base ; il n'est pas établi que Realtime seul compte.
+  - **Anti-pause gratuit** : le workflow `.github/workflows/keepalive.yml` interroge le projet tous les 3 jours avec la clé publique (mêmes variables du dépôt que la publication). Pour qu'il lise vraiment la base, crée une fois la petite table `keepalive` dans **SQL Editor** :
+    ```sql
+    create table public.keepalive (id int primary key);
+    insert into public.keepalive values (1);
+    alter table public.keepalive enable row level security;
+    create policy "lecture publique" on public.keepalive for select to anon using (true);
+    grant select on public.keepalive to anon;
+    ```
+    Elle ne contient qu'un nombre et ne s'écrit jamais. GitHub désactive les tâches planifiées d'un dépôt sans commit depuis 60 jours : il suffit alors de les réactiver dans l'onglet **Actions**.
 - **Quotas Realtime** : 200 connexions simultanées, 100 messages par seconde, 2 millions de messages par mois. Un téléphone est connecté quand il affiche l'accueil, la liste ou la recherche, et pendant toute une partie s'il en est l'hôte (pour les reprises) ; un invité se déconnecte du point de rencontre dès qu'il est relié à l'hôte.
 - **Présence** : Supabase coupe un client qui change sa présence plus de 5 fois en 30 secondes. L'appli regroupe donc les mises à jour d'une annonce (3 d'affilée, puis une toutes les 11 secondes) : le compteur d'une partie dans la liste peut avoir quelques secondes de retard. C'est sans conséquence, l'hôte fait autorité sur les places.
 - Une connexion publique dure 24 heures au plus : l'appli se réabonne et republie sa présence d'elle-même.
