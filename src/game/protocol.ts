@@ -21,7 +21,8 @@
 import { COLORS, COLOR_IDS } from '../config/pieces';
 import { RULES } from '../config/rules';
 import { catalogFits } from '../engine/board';
-import { CORNERS, DEFAULT_GRID_SIZE, isValidEdge, type Edge, type Part } from '../engine/geometry';
+import { CORNERS, DEFAULT_GRID_SIZE, isValidEdge, sameEdge, type Edge, type Part } from '../engine/geometry';
+import { oppositeEdge } from '../engine/laser';
 import { LIMITS, gridSizeOf, hasOwn, hashString, pieceSetErrors, type PieceSet } from '../engine/pieces';
 import { DIAGS, HALVES, SPELL_IDS, sanitizeSpellConfig, spellDef, type SpellConfig } from '../engine/spells';
 import type { Claim } from '../engine/claim';
@@ -40,8 +41,9 @@ export type { PlayerIndex };
  * 8 : revanche avec désavantage (champ `hc` des messages `newgame` et `sync` de l'hôte).
  * 9 : profils publics échangés dans le salon (message `profile`, pour l'écran de combat au lancement).
  * 10 : parties publiées en ligne (message `room` de l'hôte : places, nom, compte à rebours ; clé de reprise `rk` dans l'accueil du hub, message de hub `bye`).
+ * 11 : sorts Miroirs, Ricochets (champ `edge` de l'action), Laser perçant, Télémètre (champ `len` d'un résultat de laser), Miroir truqué, Écho.
  */
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 
 /** Tempête : nombre maximum de pièces déplacées (dans l'empreinte : changer la valeur change les règles). */
 export const SHUFFLE_MAX = 3;
@@ -69,6 +71,8 @@ export interface SpellAction {
   axis?: 'row' | 'col';
   index?: number;
   edges?: Edge[];
+  /** Ricochets : bord sondé (ce n'est pas un tir : jamais dans `edges`, aucune munition). */
+  edge?: Edge;
   color?: string;
   shape?: string;
   /** Résurrection : cases de la pièce qui revient en jeu. */
@@ -92,7 +96,8 @@ export interface SpellResult {
   cells?: { r: number; c: number; color: string | null }[];
   /** Histogramme : cases occupées par ligne (ou colonne). */
   counts?: number[];
-  shots?: { exit: Edge; colors: string[]; ghosts?: number }[];
+  /** Double tir, Salve, Rafale, Laser perçant, Télémètre : un résultat par laser (`len` : Télémètre seulement). */
+  shots?: { exit: Edge; colors: string[]; ghosts?: number; len?: number }[];
   /** Renfort : pièce ajoutée (null = refusée, sans effet). */
   piece?: { id: string; shape: string; color: string } | null;
   /** Vol de sort, Sabotage : sort pris ou détruit (null = réserve vide). */
@@ -130,6 +135,8 @@ export interface ShotOutcome {
   colors: string[];
   ghosts?: number;
   front?: { color: string; dist: number } | null;
+  /** Télémètre seulement : longueur du trajet en cases traversées (voir pathLength). */
+  len?: number;
 }
 
 export type Result =
@@ -259,6 +266,8 @@ export function isValidSpellAction(a: Record<string, unknown>, size: number = DE
   if (a.spell === 'self' || a.spell === 'hidden') return true;
   const def = spellDef(a.spell);
   if (!def || def.target === 'self') return false;
+  // `edge` (bord sondé) n'appartient qu'aux sorts à paramètre « edge » ; jamais avec `edges` (qui coûte des munitions)
+  if (a.edge !== undefined && def.param !== 'edge') return false;
   switch (def.param) {
     case 'none':
       return a.spell !== 'shuffle' || a.count === undefined || isInt(a.count, 1, SHUFFLE_MAX);
@@ -268,6 +277,10 @@ export function isValidSpellAction(a: Record<string, unknown>, size: number = DE
       return (a.axis === 'row' || a.axis === 'col') && isInt(a.index, 0, size - 1);
     case 'edge2':
       return Array.isArray(a.edges) && a.edges.length === 2 && a.edges.every((e) => isValidEdge(e, size));
+    case 'edge1':
+      return Array.isArray(a.edges) && a.edges.length === 1 && isValidEdge(a.edges[0], size);
+    case 'edge':
+      return a.edges === undefined && isValidEdge(a.edge, size);
     case 'run': {
       if (!Array.isArray(a.edges) || a.edges.length !== (def.count ?? 3) || !a.edges.every((e) => isValidEdge(e, size))) return false;
       const edges = a.edges as Edge[];
@@ -303,7 +316,11 @@ export function isValidAction(a: unknown, size: number = DEFAULT_GRID_SIZE): a i
 const isGhostCount = (x: unknown) => x === undefined || isInt(x, 0, LIMITS.maxPieces);
 
 /** Sorts de tir que Renvoi peut renvoyer (en plus du tir simple et du Tir de face). */
-export const REFLECTABLE_SPELLS: readonly string[] = ['double', 'salve', 'rafale'];
+export const REFLECTABLE_SPELLS: readonly string[] = ['double', 'salve', 'rafale', 'pierce', 'range'];
+
+/** Longueur maximale d'un trajet de laser (Télémètre) : chaque case est traversée au plus une fois par direction. */
+export const maxPathLength = (size: number) => 4 * size * size;
+const isPathLength = (x: unknown, size: number) => x === undefined || isInt(x, 0, maxPathLength(size));
 
 /** Action que Renvoi peut renvoyer : tir simple, Tir de face, Double tir, Salve, Rafale. */
 export function isReflectableAction(a: { kind: string; spell?: string }): boolean {
@@ -320,9 +337,9 @@ export function isReflected(r: { kind: string; reflected?: unknown }): boolean {
  * couleurs de la palette, fantômes, et pour un Tir de face couleur + distance (colors alors vide).
  */
 export function isValidShotOutcome(x: unknown, size: number = DEFAULT_GRID_SIZE): x is ShotOutcome {
-  if (!(isObj(x) && isValidEdge(x.exit, size) && Array.isArray(x.colors) && x.colors.length <= 100 && x.colors.every(isColor) && isGhostCount(x.ghosts))) return false;
+  if (!(isObj(x) && isValidEdge(x.exit, size) && Array.isArray(x.colors) && x.colors.length <= 100 && x.colors.every(isColor) && isGhostCount(x.ghosts) && isPathLength(x.len, size))) return false;
   if (x.front === undefined) return true;
-  if (x.colors.length > 0) return false; // un Tir de face n'annonce jamais la liste des couleurs touchées
+  if (x.colors.length > 0 || x.len !== undefined) return false; // un Tir de face n'annonce jamais la liste des couleurs touchées, ni de longueur
   return x.front === null || (isObj(x.front) && isColor(x.front.color) && isInt(x.front.dist, 1, size));
 }
 
@@ -333,6 +350,31 @@ const isSecretSpellId = (x: string): boolean => {
   const d = spellDef(x);
   return !!d && d.target === 'self' && d.visibility === 'secret';
 };
+
+/**
+ * Résultats des sorts Miroirs, Ricochets, Laser perçant, Télémètre et Écho : champs obligatoires,
+ * bornes, et aucun champ en trop (tout ce qui arrive du réseau est vérifié strictement).
+ */
+function isNewSpellResult(r: Record<string, unknown>, size: number): boolean {
+  const only = (keys: string[]) => Object.keys(r).every((k) => k === 'kind' || k === 'spell' || keys.includes(k));
+  switch (r.spell) {
+    case 'mirrors': // au plus une demi-case par case de la ligne
+      return r.countered === true ? only(['countered']) : only(['count']) && isInt(r.count, 0, size);
+    case 'bounce':
+      return r.countered === true ? only(['countered']) : only(['count']) && isInt(r.count, 0, maxPathLength(size));
+    case 'pierce':
+    case 'range': {
+      if (r.reflected === true) return only(['reflected']); // Renvoi : aucun résultat public
+      if (!only(['shots']) || !Array.isArray(r.shots) || r.shots.length !== 1 || !isObj(r.shots[0])) return false;
+      const colors = r.shots[0].colors;
+      return r.spell !== 'pierce' || (Array.isArray(colors) && colors.length <= size); // une ligne croise au plus `size` pièces
+    }
+    case 'echo':
+      return only([]); // le sort récupéré n'est jamais annoncé
+    default:
+      return true;
+  }
+}
 
 function isValidSpellResult(r: Record<string, unknown>, size: number): boolean {
   if (!isSpellId(r.spell)) return false;
@@ -348,8 +390,11 @@ function isValidSpellResult(r: Record<string, unknown>, size: number): boolean {
   }
   if (r.shots !== undefined) {
     if (!Array.isArray(r.shots) || r.shots.length > 5) return false;
-    for (const s of r.shots) if (!(isObj(s) && isValidEdge(s.exit, size) && Array.isArray(s.colors) && s.colors.length <= 100 && s.colors.every(isColor) && isGhostCount(s.ghosts))) return false;
+    for (const s of r.shots) if (!(isObj(s) && isValidEdge(s.exit, size) && Array.isArray(s.colors) && s.colors.length <= 100 && s.colors.every(isColor) && isGhostCount(s.ghosts) && s.front === undefined)) return false;
+    // Télémètre : chaque laser porte sa longueur ; aucun autre tir n'en porte
+    for (const s of r.shots as Record<string, unknown>[]) if (r.spell === 'range' ? !(s.len !== undefined && isPathLength(s.len, size)) : s.len !== undefined) return false;
   }
+  if (!isNewSpellResult(r, size)) return false;
   if (r.piece !== undefined && r.piece !== null) {
     const p = r.piece;
     if (!(isObj(p) && isShortText(p.id, 120) && /^x\d+\./.test(p.id) && isShortText(p.shape, LIMITS.maxId) && isColor(p.color))) return false;
@@ -376,7 +421,7 @@ export function isValidResult(r: unknown, size: number = DEFAULT_GRID_SIZE): r i
   if (r.kind === 'shot') {
     // Renvoi : aucun résultat public (ni sortie, ni couleurs, ni fantômes, ni face)
     if (r.reflected !== undefined) return r.reflected === true && Object.keys(r).every((k) => k === 'kind' || k === 'reflected');
-    return isValidShotOutcome(r, size);
+    return r.len === undefined && isValidShotOutcome(r, size); // un tir simple n'annonce jamais de longueur (Télémètre seulement)
   }
   if (r.kind === 'claim') {
     if (typeof r.ok !== 'boolean' || (r.eliminated !== undefined && typeof r.eliminated !== 'boolean') || (r.shield !== undefined && typeof r.shield !== 'boolean')) return false;
@@ -402,6 +447,8 @@ export function isValidTurn(e: unknown, size: number = DEFAULT_GRID_SIZE): e is 
   if (r.kind === 'spell' && r.last && r.last.n >= e.n) return false; // le sort révélé a été lancé avant ce tour
   if (a.kind === 'shot' && r.kind === 'shot' && !r.reflected && (a.front === true) !== (r.front !== undefined)) return false; // résultat de face seulement pour un tir de face
   if (isReflected(r) && !isReflectableAction(a)) return false; // Renvoi : seulement un tir
+  // Laser perçant : il traverse tout droit, donc ressort toujours par le bord d'en face
+  if (a.kind === 'spell' && a.spell === 'pierce' && r.kind === 'spell' && r.shots && a.edges && !sameEdge(r.shots[0].exit, oppositeEdge(a.edges[0]))) return false;
   return true;
 }
 

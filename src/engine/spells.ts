@@ -13,7 +13,11 @@ import { shapePartsRotated, validatePlacement, type Grid, type Placement } from 
 import { rotationCount, type Cell } from './geometry';
 import { pieceDef, type Catalog } from './pieces';
 
-export type SpellParam = 'none' | 'cell' | 'line' | 'axis' | 'edge2' | 'run' | 'color' | 'half' | 'diag' | 'piece' | 'revived' | 'player';
+/**
+ * Paramètre d'un sort. `edge1` : un laser tiré par un bord (`edges: [bord]`, compte comme un tir) ;
+ * `edge` : un bord sondé sans tirer (`edge`, ne coûte aucune munition).
+ */
+export type SpellParam = 'none' | 'cell' | 'line' | 'axis' | 'edge2' | 'edge1' | 'edge' | 'run' | 'color' | 'half' | 'diag' | 'piece' | 'revived' | 'player';
 
 /**
  * Qui voit quoi quand le sort est lancé :
@@ -86,7 +90,14 @@ export const SPELLS: readonly SpellDef[] = [
   { id: 'insurance', name: 'Assurance', desc: 'Ne prend pas ton tour. Ta prochaine déclaration fausse, sur n’importe quelle cible, ne te fait pas perdre ton tour : tu rejoues tout de suite. Une déclaration juste ne l’utilise pas.', target: 'own', param: 'none', visibility: 'public' },
   // ---- sort secret ajouté après coup (existe à partir de 2 joueurs) ----
   { id: 'counterspy', name: 'Contre-espionnage', desc: 'Le prochain sort privé qu’un adversaire lance sur toi ne donne rien : il n’apprend rien, ne vole ni ne détruit rien, et tu sais lequel il a lancé.', target: 'self', param: 'none', visibility: 'secret' },
-  { id: 'reflect', name: 'Renvoi', desc: 'Le prochain tir reçu ne traverse pas ta grille : il repart des mêmes bords sur la grille du tireur. Toi seul vois le résultat, le tireur perd son tour. Marche contre tous les tirs : simple, de face, Double tir, Salve, Rafale.', target: 'self', param: 'none', visibility: 'secret' },
+  { id: 'reflect', name: 'Renvoi', desc: 'Le prochain tir reçu ne traverse pas ta grille : il repart des mêmes bords sur la grille du tireur. Toi seul vois le résultat, le tireur perd son tour. Marche contre tous les tirs : simple, de face, Double tir, Salve, Rafale, Laser perçant, Télémètre.', target: 'self', param: 'none', visibility: 'secret' },
+  // ---- six sorts ajoutés ensemble (tous à partir de 2 joueurs) ----
+  { id: 'mirrors', name: 'Miroirs', desc: 'Compte les demi-cases miroirs d’une ligne ou d’une colonne de la grille visée (les cases pleines ne comptent pas).', target: 'opp', param: 'line', visibility: 'private' },
+  { id: 'bounce', name: 'Ricochets', desc: 'Choisis un bord : tu apprends combien de fois le laser qui en partirait rebondirait ou serait dévié dans la grille visée, sans sa sortie ni ses couleurs. Ce n’est pas un tir.', target: 'opp', param: 'edge', visibility: 'private' },
+  { id: 'pierce', name: 'Laser perçant', desc: 'Tire un laser qui ignore les miroirs : il traverse tout en ligne droite, ressort en face et annonce dans l’ordre les couleurs des pièces traversées. Comme tout tir, tout le monde voit le résultat.', target: 'opp', param: 'edge1', visibility: 'public' },
+  { id: 'range', name: 'Télémètre', desc: 'Un tir ordinaire qui annonce en plus la longueur du trajet du laser, en cases traversées. Comme tout tir, tout le monde voit le résultat.', target: 'opp', param: 'edge1', visibility: 'public' },
+  { id: 'warp', name: 'Miroir truqué', desc: 'Le prochain tir reçu qui touche une couleur annoncera une fausse sortie (les couleurs restent vraies).', target: 'self', param: 'none', visibility: 'secret' },
+  { id: 'echo', name: 'Écho', desc: 'Ne prend pas ton tour : le dernier sort que tu as lancé dans la partie (autre qu’Écho) revient dans ta réserve. Les autres voient l’Écho, pas le sort récupéré.', target: 'own', param: 'none', visibility: 'public' },
 ];
 
 export const SPELL_IDS: readonly string[] = SPELLS.map((s) => s.id);
@@ -115,6 +126,21 @@ export function isOwnSpell(id: string): boolean {
 export function frontArmedAt(log: readonly { by: number; action: { kind: string; spell?: string } }[], n: number, by: number): boolean {
   const prev = n > 0 ? log[n - 1] : undefined;
   return !!prev && prev.by === by && prev.action.kind === 'spell' && prev.action.spell === 'front';
+}
+
+/**
+ * Écho : numéro du dernier tour, avant le tour `n`, où `by` a lancé un sort autre qu'Écho (un tour
+ * passé n'est pas un sort), ou null. Lisible sur le journal public de chacun : un sort privé masqué
+ * (`hidden`) ou secret (`self`) compte comme un sort lancé, sans qu'on sache lequel.
+ */
+export function lastSpellTurnAt(log: readonly { n: number; by: number; action: { kind: string; spell?: string; opt?: string } }[], n: number, by: number): number | null {
+  for (let i = Math.min(n, log.length) - 1; i >= 0; i--) {
+    const e = log[i];
+    if (e.by !== by || e.action.kind !== 'spell' || e.action.spell === 'echo') continue;
+    if (e.action.spell === 'self' && e.action.opt === 'pass') continue; // Munitions limitées : tour passé
+    return e.n;
+  }
+  return null;
 }
 
 // ---------- réglages ----------
@@ -150,8 +176,8 @@ export function sanitizeSpellConfig(x: unknown): SpellConfig | null {
   return { enabled: o.enabled, everyTurns: o.everyTurns as number, onSink: o.onSink, pool };
 }
 
-/** Sorts ajoutés depuis les premiers réglages enregistrés (sans liste `known`) : Tir de face, Mouchard, Renvoi. */
-export const SPELLS_SINCE_LEGACY: readonly string[] = ['front', 'snitch', 'reflect', 'counterspy', 'insurance'];
+/** Sorts ajoutés depuis les premiers réglages enregistrés (sans liste `known`) : Tir de face, Mouchard, Renvoi… */
+export const SPELLS_SINCE_LEGACY: readonly string[] = ['front', 'snitch', 'reflect', 'counterspy', 'insurance', 'mirrors', 'bounce', 'pierce', 'range', 'warp', 'echo'];
 
 /**
  * Réglages lus de ce téléphone : les sorts NOUVEAUX (inconnus de la liste `known` enregistrée avec
@@ -215,6 +241,11 @@ export function zoneCells(r: number, c: number, size: number): Cell[] {
 export function cellColor(grid: Grid, cat: Catalog, cell: Cell): string | null {
   const occ = grid[cell.r]?.[cell.c];
   return occ ? (pieceDef(occ.pieceId, cat)?.color ?? null) : null;
+}
+
+/** Miroirs : cases de `cells` occupées par une demi-case (miroir à 45°). Une pièce fantôme n'en a jamais. */
+export function mirrorCells(grid: Grid, cells: readonly Cell[]): Cell[] {
+  return cells.filter((c) => !!grid[c.r]?.[c.c]?.corner);
 }
 
 export function occupiedCells(grid: Grid, cells: readonly Cell[]): Cell[] {

@@ -41,14 +41,32 @@ export function shotEdges(a: Action): Edge[] {
 }
 
 /** Résultat privé d'un tir renvoyé, laser par laser : « H3 → D bas (rouge) » ou « Tir de face en H3 : rouge à 3 cases ». */
-export function reflectShotsText(edges: Edge[], shots: ShotOutcome[]): string {
+export function reflectShotsText(edges: Edge[], shots: ShotOutcome[], spell?: string): string {
   return shots
     .map((s, i) => {
       const edge = edges[i] ?? s.exit;
       if (s.front !== undefined) return frontShotText(edge, s.front, s.ghosts);
-      return `${edgeLabel(edge)} → ${edgeLabel(s.exit)} (${[s.colors.length ? s.colors.map(colorName).join(', ') : s.ghosts ? '' : 'rien', ghostNote(s.ghosts)].filter(Boolean).join(', ')})`;
+      if (spell === 'pierce') return pierceText(edge, s);
+      return laserText(edge, s);
     })
     .join(' · ');
+}
+
+/** « trajet de 7 cases » (Télémètre). */
+export function lengthText(len: number): string {
+  return `trajet de ${plural(len, 'case', 'cases')}`;
+}
+
+/** Un laser : « H3 → D bas (rouge, bleu) », avec la longueur du trajet pour un Télémètre. */
+export function laserText(edge: Edge, s: { exit: Edge; colors: string[]; ghosts?: number; len?: number }): string {
+  const what = [s.colors.length ? s.colors.map(colorName).join(', ') : s.ghosts ? '' : 'rien', ghostNote(s.ghosts)].filter(Boolean).join(', ');
+  return `${edgeLabel(edge)} → ${edgeLabel(s.exit)} (${what})${s.len !== undefined ? `, ${lengthText(s.len)}` : ''}`;
+}
+
+/** Laser perçant : « E haut, tout droit : rouge puis bleu » (couleurs dans l'ordre de passage). */
+export function pierceText(edge: Edge, s: { colors: string[]; ghosts?: number }): string {
+  const what = [s.colors.length ? s.colors.map(colorName).join(' puis ') : s.ghosts ? '' : 'rien traversé', ghostNote(s.ghosts)].filter(Boolean).join(', ');
+  return `${edgeLabel(edge)}, tout droit : ${what}`;
 }
 
 /**
@@ -58,7 +76,7 @@ export function reflectShotsText(edges: Edge[], shots: ShotOutcome[]): string {
 export function reflectText(e: TurnEntry, nameOf: (i: PlayerIndex) => string, me?: PlayerIndex): string {
   if (me === e.target) {
     const head = `Tir de ${nameOf(e.by)} renvoyé sur sa grille`;
-    return e.reflectIn ? `${head} : ${reflectShotsText(shotEdges(e.action), e.reflectIn)}` : `${head}, résultat en attente`;
+    return e.reflectIn ? `${head} : ${reflectShotsText(shotEdges(e.action), e.reflectIn, e.action.kind === 'spell' ? e.action.spell : undefined)}` : `${head}, résultat en attente`;
   }
   if (me === e.by) return `Tir renvoyé par ${nameOf(e.target)} : seul ${nameOf(e.target)} voit le résultat`;
   return `Tir renvoyé par ${nameOf(e.target)}`;
@@ -107,8 +125,27 @@ export function describeSpell(e: TurnEntry, catalog: Catalog | null, selfSpell?:
     case 'salve':
     case 'rafale': {
       if (r.reflected) return `${spellName(r.spell)} : ${reflectText(e, who, me).replace(/^T/, 't')}`;
-      const shots = (r.shots ?? []).map((s, i) => `${edgeLabel(a.edges?.[i] ?? s.exit)} → ${edgeLabel(s.exit)} (${[s.colors.length ? s.colors.map(colorName).join(', ') : s.ghosts ? '' : 'rien', ghostNote(s.ghosts)].filter(Boolean).join(', ')})`);
-      return `${spellName(r.spell)} : ${shots.join(' · ')}`;
+      const shots = (r.shots ?? []).map((s, i) => laserText(a.edges?.[i] ?? s.exit, s));
+      // Miroir truqué : la cible (moi) connaît la vraie sortie du laser qui a menti
+      const warp = me !== undefined && e.target === me ? e.secret?.warp : undefined;
+      const truth = warp ? ` (Miroir truqué : vraie sortie du tir n°${warp.i + 1} en ${edgeLabel(warp.exit)})` : '';
+      return `${spellName(r.spell)} : ${shots.join(' · ')}${truth}`;
+    }
+    case 'pierce':
+    case 'range': {
+      if (r.reflected) return `${spellName(r.spell)} : ${reflectText(e, who, me).replace(/^T/, 't')}`;
+      const edge = a.edges?.[0];
+      const s = r.shots?.[0];
+      if (!edge || !s) return spellName(r.spell);
+      return r.spell === 'pierce' ? `Laser perçant en ${pierceText(edge, s)}` : `Télémètre : ${laserText(edge, s)}`;
+    }
+    case 'mirrors':
+      return `Miroirs ${a.axis === 'col' ? `colonne ${COL_LABELS[a.index ?? 0]}` : `ligne ${(a.index ?? 0) + 1}`} : ${r.count ? plural(r.count, 'demi-case miroir', 'demi-cases miroirs') : 'aucun miroir'}`;
+    case 'bounce':
+      return `Ricochets depuis ${a.edge ? edgeLabel(a.edge) : '?'} : ${r.count ? plural(r.count, 'rebond', 'rebonds') : 'aucun rebond'}`;
+    case 'echo': {
+      if (me !== undefined && e.by === me) return selfSpell ? `Écho : ${spellName(selfSpell)} revient dans ta réserve` : 'Écho : ton dernier sort revient dans ta réserve';
+      return `Écho : le dernier sort de ${who(e.by)} revient dans sa réserve`;
     }
     case 'loupe': {
       const cs = (r.cells ?? []).map((x) => `${cellLabel(x)} ${x.color ? colorName(x.color) : 'vide'}`);

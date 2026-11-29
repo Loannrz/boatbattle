@@ -122,6 +122,23 @@ export function spellOverlays(e: TurnEntry, size: number, selfSpell?: string): O
       return [{ kind: 'glyph', text: 'Zz' }, { kind: 'caption', text: 'Silence général' }];
     case 'insurance':
       return [{ kind: 'glyph', text: '☂' }, { kind: 'caption', text: 'Assurance prise' }];
+    case 'mirrors':
+      return [{ kind: 'band', axis: a.axis === 'col' ? 'col' : 'row', index: a.index ?? 0, text: `${count} ◩` }];
+    case 'bounce':
+      return a.edge ? [edgeBand(a.edge), { kind: 'caption', text: count ? plural(count, 'rebond', 'rebonds') : 'Aucun rebond' }] : [];
+    case 'pierce': {
+      if (r.reflected) return [];
+      const colors = r.shots?.[0]?.colors ?? [];
+      const edge = a.edges?.[0];
+      return edge ? [{ ...edgeBand(edge), text: colors.map((c) => COLORS[c]?.letter ?? '?').join(' ') || '–' } as Overlay] : [];
+    }
+    case 'range': {
+      if (r.reflected) return [];
+      const len = r.shots?.[0]?.len;
+      return [...(a.edges ?? []).map(edgeBand), ...(len !== undefined ? [{ kind: 'caption' as const, text: `Trajet de ${plural(len, 'case', 'cases')}` }] : [])];
+    }
+    case 'echo':
+      return [{ kind: 'glyph', text: '↺' }, { kind: 'caption', text: 'Écho : dernier sort récupéré' }];
     default:
       return [];
   }
@@ -146,6 +163,7 @@ export function activeEffects(session: PlayerSession): string[] {
   if (fx.fog && !fog) out.push('Brume : le prochain tir traversera ta grille comme si elle était vide');
   if (fx.decoy && !fog) out.push('Leurre : le prochain tir annoncera une fausse couleur');
   if (fx.camouflage && !fog) out.push('Camouflage : la prochaine déclaration sera refusée');
+  if (fx.warp && !fog) out.push('Miroir truqué : le prochain tir reçu qui touche une couleur annoncera une fausse sortie');
   if (fx.counterspy) out.push('Contre-espionnage : le prochain sort lancé sur toi ne donnera rien'); // visible même en Brouillard : quand il sert, tu en es averti de toute façon
   if (silenced) out.push('Silence : pas de sort à ton prochain tour');
   if (session.insuranceArmed) out.push('Assurance : ta prochaine déclaration fausse ne te coûtera pas ton tour');
@@ -250,6 +268,18 @@ export function demoOverlays(id: string): Overlay[] {
       return [{ kind: 'glyph', text: '☂' }, { kind: 'caption', text: 'une erreur offerte' }];
     case 'reflect':
       return [{ kind: 'glyph', text: '↩' }, { kind: 'caption', text: 'retour au tireur' }];
+    case 'mirrors':
+      return [{ kind: 'band', axis: 'row', index: 4, text: '2 ◩' }];
+    case 'bounce':
+      return [{ kind: 'band', axis: 'col', index: 6 }, { kind: 'caption', text: '3 rebonds' }];
+    case 'pierce':
+      return [{ kind: 'band', axis: 'row', index: 3, text: 'R B J' }, { kind: 'glyph', text: '⟶' }];
+    case 'range':
+      return [{ kind: 'band', axis: 'col', index: 2 }, { kind: 'caption', text: 'trajet de 12 cases' }];
+    case 'warp':
+      return [{ kind: 'glyph', text: '⤳' }, { kind: 'caption', text: 'fausse sortie' }];
+    case 'echo':
+      return [{ kind: 'glyph', text: '↺' }, { kind: 'caption', text: 'ton dernier sort revient' }];
     default:
       return spellDef(id) ? [] : [];
   }
